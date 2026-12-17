@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { LAUNCHER_LANGUAGES, setLanguage, t } from '../src/i18n.ts'
-import { runtimePlan, vendor } from '../src/runtimePlan.ts'
+import { neededBeforeStart, runtimePlan, vendor } from '../src/runtimePlan.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -77,4 +77,13 @@ test('an installed package with a mismatched hash still needs repair', () => {
   const plan = runtimePlan(altered, { vendorId: 0x1002 }, settings)
   assert.deepEqual(plan.pending.map(p => p.id), ['fsr'])
   assert.equal(plan.verified, 2)
+})
+
+test('a first start fetches what is missing, and always the pinned Direct3D runtime', () => {
+  const fresh = packages.map(p => ({ ...p, status: 'Missing' }))
+  assert.deepEqual(neededBeforeStart(runtimePlan(fresh, { vendorId: 0x1002 }, settings).pending), ['agility', 'sdl', 'fsr'])
+  // Someone's own FSR file is left alone; a Direct3D runtime of another version cannot start.
+  const own = packages.map(p => ({ ...p, status: ['agility', 'fsr'].includes(p.id) ? 'Installed' : 'Verified' }))
+  assert.deepEqual(neededBeforeStart(runtimePlan(own, { vendorId: 0x1002 }, settings).pending), ['agility'])
+  assert.deepEqual(neededBeforeStart([]), [])
 })

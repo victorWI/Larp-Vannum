@@ -7,7 +7,7 @@ It needs your own copy of the game. This repository holds no game files.
 ## Install
 
 1. Download **[Vannum-Setup.exe](https://github.com/victorWI/Larp-Vannum/releases/latest/download/Vannum-Setup.exe)** and run it. Windows may say it does not know the app, because the file is not signed: **More info → Run anyway**.
-2. Vannum opens. Choose your game folder, let it download FSR, press **Play**. The first start builds shaders for 10 to 25 minutes.
+2. Vannum opens. Choose your game folder and press **Prepare** or **Play**. It first downloads the Direct3D, FSR and controller files it needs. The first start builds shaders for 10 to 25 minutes.
 
 Updating is the same: download it again and run it over the old one. Saves and settings stay.
 

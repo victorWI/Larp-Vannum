@@ -5,8 +5,9 @@ the shader cache is in "cache". Both launchers below use the same ones.
 
 A. WITH THE VANNUM LAUNCHER
    1. Open vannum-launcher.exe.
-   2. Choose your game folder and let it download the runtime files (FSR).
-   3. Press Play. The first start builds shaders and can take 10 to 25 minutes.
+   2. Choose your game folder.
+   3. Press Prepare or Play. It first downloads the files it needs (Direct3D,
+      FSR, SDL). The first start builds shaders and can take 10 to 25 minutes.
 
 B. WITH AMERICAS LAUNCHER
    Do A once first, so the runtime files are here.

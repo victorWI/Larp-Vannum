@@ -51,3 +51,8 @@ export function runtimePlan(packages: Package[], gpu: Hardware | undefined, sele
   const pending = recommended.filter(pkg => pkg.status !== 'Verified')
   return { recommended, optional, pending, verified: recommended.length - pending.length }
 }
+
+/** What a start has to fetch first: files that are not there, and a Direct3D runtime that is not the pinned one. */
+export function neededBeforeStart(pending: Package[]): string[] {
+  return pending.filter(pkg => pkg.status === 'Missing' || pkg.id === 'agility').map(pkg => pkg.id)
+}

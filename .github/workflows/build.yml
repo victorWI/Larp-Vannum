@@ -104,6 +104,11 @@ jobs:
           Get-Content "$env:RUNNER_TEMP\logs-test\pc.txt"
           $line = Get-Content "$env:RUNNER_TEMP\logs-test\vannum-game.log"
           if ($line -ne 'opened C:\Users\you\AppData\x') { throw "The user name stayed in the log: $line" }
+          # The downloads a first start needs still exist and match.
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$to\scripts\get-runtimes.ps1" -Components D3D12,FSR,SDL3
+          foreach ($file in 'D3D12\D3D12Core.dll', 'fsr\amd_fidelityfx_upscaler_dx12.dll', 'SDL3.dll') {
+            if (-not (Test-Path "$to\$file")) { throw "Not downloaded: $file" }
+          }
           # Removing it keeps the saves.
           Start-Process -FilePath "$to\Uninstall.exe" -ArgumentList '/S', "_?=$to" -Wait
           $left = Get-ChildItem $to -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($to.Length + 1) }

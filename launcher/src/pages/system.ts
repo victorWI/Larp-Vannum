@@ -15,6 +15,7 @@ import {
   settingValue,
   tx,
 } from '../render'
+import { neededBeforeStart } from '../runtimePlan'
 import { state } from '../state'
 import { type Package, type SetupCheck } from '../types'
 import { esc } from '../ui'
@@ -245,6 +246,19 @@ async function installRuntimeIds(ids: string[]): Promise<void> {
       views.updateChrome()
     }
   }
+}
+
+function runtimesWanted(): boolean {
+  return !state.runtimesChecked || !!neededBeforeStart(selectedRuntimes().pending).length
+}
+
+/** Fetches missing runtimes, so a first start needs no visit to System. False when the game could not start without them. */
+async function ensureRuntimes(): Promise<boolean> {
+  if (!state.runtimesChecked) await refreshRuntimes(false)
+  if (!state.runtimesChecked) return true
+  const ids = neededBeforeStart(selectedRuntimes().pending)
+  if (ids.length) await installRuntimeIds(ids)
+  return !selectedRuntimes().pending.some(pkg => pkg.id === 'agility' && pkg.status === 'Missing')
 }
 
 async function runRuntimeAction(act: string, id?: string): Promise<void> {
@@ -524,12 +538,14 @@ async function runSetupAction(name: string, triggerBtn?: HTMLButtonElement): Pro
 
 export {
   drawRuntimeProgress,
+  ensureRuntimes,
   installRuntimeIds,
   openRuntimeFolder,
   refreshPcChecks,
   refreshRuntimes,
   runRuntimeAction,
   runSetupAction,
+  runtimesWanted,
   systemPage,
   updateSetupBadge,
 }

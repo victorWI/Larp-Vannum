@@ -26,10 +26,12 @@ import {
   settingsPage,
 } from './pages/settings'
 import {
+  ensureRuntimes,
   installRuntimeIds,
   refreshPcChecks,
   refreshRuntimes,
   runSetupAction,
+  runtimesWanted,
   systemPage,
 } from './pages/system'
 import {
@@ -358,6 +360,7 @@ async function launchProcess(kind: ProcessKind, playAfter = false): Promise<void
   if (state.boot?.platform?.importPath || (kind !== 'profile' && requiredSetupFailure())) return
   if (kind === 'profile' && state.boot?.platform?.profile === false) return
   if (!pathsReady(kind, state.pathStates)) return
+  if (kind !== 'profile' && runtimesWanted() && (!await ensureRuntimes() || isBusyProcess())) return
   state.starting = true
   updateChrome()
 
