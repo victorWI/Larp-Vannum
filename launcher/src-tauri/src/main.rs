@@ -71,6 +71,7 @@ struct Bootstrap {
     platform: platform::Capabilities,
     first_run: bool,
     app_version: String,
+    base_version: String,
     system_language: Option<String>,
     config: Config,
     config_path: PathBuf,
@@ -113,7 +114,8 @@ fn load_when_available(state: &Launcher, waiting: impl FnOnce()) -> Reply<Bootst
     Ok(Bootstrap {
         platform: platform::capabilities(&state.base, &config),
         first_run: first_run && notice.is_none(),
-        app_version: updater::CURRENT_VERSION.to_owned(),
+        app_version: env!("VANNUM_VERSION").to_owned(),
+        base_version: updater::CURRENT_VERSION.to_owned(),
         system_language: config::system_language(),
         config,
         config_path,

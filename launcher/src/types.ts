@@ -139,6 +139,8 @@ export interface Bootstrap {
   startupStatus: import('./api/diagnostics').DiagnosticStatus | null
   firstRun: boolean
   appVersion: string
+  /** The VODKA version this Vannum is built on. */
+  baseVersion: string
   systemLanguage: string | null
   config: Config
   configPath: string

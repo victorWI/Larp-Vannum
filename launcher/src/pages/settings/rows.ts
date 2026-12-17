@@ -99,6 +99,7 @@ function gameRows(): string {
       <div class="setting-row" data-row-key="version">
         <div class="setting-info">
           <span class="setting-label">${tx('Vannum version')}</span>
+          <small class="setting-desc">${esc(`Vannum ${state.boot?.appVersion ?? ''}, built on VODKA ${state.boot?.baseVersion ?? ''} by skuza and contributors`)}</small>
         </div>
         <div class="setting-control-cell">
           ${state.boot?.platform?.updateMode === 'manual'

@@ -66,7 +66,8 @@
 //! they wait for has run.
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_COMMAND_LIST_TYPE, D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_DIRECT,
+    D3D12_COMMAND_LIST_TYPE, D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_COPY,
+    D3D12_COMMAND_LIST_TYPE_DIRECT,
 };
 
 /// The host queue of the title's graphics queue, of the layer's own sends,
@@ -100,6 +101,46 @@ pub(crate) fn async_compute() -> bool {
         }
         on
     })
+}
+
+/// Larp-Vannum, `LARP_UPLOADS_IN_LINE=1`: what goes to the copy queue ([`crate::host`]'s
+/// `CopyBatch`: the fed heap's bytes, buffer objects, pieces) goes to the graphics queue
+/// instead, ahead of the submission that reads it.
+///
+/// On a queue of their own every submission waits for them, and behind the tile mappings
+/// they wait for the graphics queue first: a wait each way between two queues, which Windows
+/// schedules apart. Measured on an RX 6650 XT: 3.9 ms of a 32.7 ms frame with the graphics
+/// queue idle behind the copy queue, 3.2 of them at each frame's start, for well under a
+/// megabyte of copies. In line there is nothing to wait for, and the copies keep the order
+/// they had. Read once, at the device's making.
+pub(crate) fn uploads_in_line() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = in_line_from(std::env::var("LARP_UPLOADS_IN_LINE").ok().as_deref());
+        if on {
+            tracing::info!("host queues: uploads go in line on the graphics queue (LARP_UPLOADS_IN_LINE=1), no copy queue");
+        }
+        on
+    })
+}
+
+fn in_line_from(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
+#[test]
+fn uploads_in_line_is_asked_for() {
+    for v in [None, Some(""), Some("0"), Some("off"), Some("2")] {
+        assert!(!in_line_from(v), "{v:?}");
+    }
+    for v in ["1", " on ", "TRUE", "yes"] {
+        assert!(in_line_from(Some(v)), "{v}");
+    }
+}
+
+/// The type of the lists of copies: the queue's they go to ([`uploads_in_line`]).
+pub(crate) fn copy_type() -> D3D12_COMMAND_LIST_TYPE {
+    if uploads_in_line() { D3D12_COMMAND_LIST_TYPE_DIRECT } else { D3D12_COMMAND_LIST_TYPE_COPY }
 }
 
 /// The D3D12 command queue type for host queue [`COMPUTE`].

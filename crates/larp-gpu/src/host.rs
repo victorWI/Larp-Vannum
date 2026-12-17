@@ -473,6 +473,28 @@ impl<L> CopyBatch<L> {
     }
 }
 
+/// Behind the copies of a list on the graphics queue: the next lists there read what they
+/// wrote, as any kind of buffer, with no barrier of their own for it (on the copy queue the
+/// fence did this).
+fn after_copies_in_line(list: &ID3D12GraphicsCommandList) {
+    let Ok(list7) = list.cast::<ID3D12GraphicsCommandList7>() else {
+        return;
+    };
+    let global = D3D12_GLOBAL_BARRIER {
+        SyncBefore: D3D12_BARRIER_SYNC_COPY,
+        SyncAfter: D3D12_BARRIER_SYNC_ALL,
+        AccessBefore: D3D12_BARRIER_ACCESS_COPY_DEST,
+        AccessAfter: D3D12_BARRIER_ACCESS_COMMON,
+    };
+    let group = D3D12_BARRIER_GROUP {
+        Type: D3D12_BARRIER_TYPE_GLOBAL,
+        NumBarriers: 1,
+        Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: &raw const global },
+    };
+    // SAFETY: an open direct list of ours; the barrier outlives the call.
+    unsafe { list7.Barrier(&[group]) };
+}
+
 impl CopyBatch {
     fn record<R: std::borrow::Borrow<ID3D12Resource>>(&mut self, host: &Host, copies: &[CopyUp<R>], behind_tiles: bool) {
         let _zone = larp_tracy::zone!("copy_send");
@@ -493,7 +515,11 @@ impl CopyBatch {
 
     fn publish(&mut self, host: &Host, number: u64) {
         self.flush(host, number);
-        host.signal_copies();
+        // In line, only the compute queue ever waits for the fence, and signals it first
+        // ([`Host::behind_copies`]).
+        if !crate::queues::uploads_in_line() {
+            host.signal_copies();
+        }
     }
 
     fn flush(&mut self, host: &Host, number: u64) {
@@ -505,6 +531,11 @@ impl CopyBatch {
             // Include mappings made by both sparse and poolheap in one wait.
             if behind_tiles {
                 host.copies_behind_tiles();
+            }
+            let in_line = crate::queues::uploads_in_line();
+            if in_line {
+                after_copies_in_line(&list);
+                crate::cardzones::layer_close(&list);
             }
             // SAFETY: one open copy list on its own lease, retained below.
             let sent = unsafe {
@@ -2763,10 +2794,15 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         })?;
         let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let compute_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-        let copy_queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-            Type: D3D12_COMMAND_LIST_TYPE_COPY,
-            ..Default::default()
-        })?;
+        // In line, the copies' queue is the graphics queue itself.
+        let copy_queue: ID3D12CommandQueue = if crate::queues::uploads_in_line() {
+            queue.clone()
+        } else {
+            device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                Type: D3D12_COMMAND_LIST_TYPE_COPY,
+                ..Default::default()
+            })?
+        };
         let copy_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let tiles_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let event = CreateEventW(None, false, false, None)?;
@@ -5706,6 +5742,9 @@ impl HeapScatter {
     /// Under the submission lock. Preserve last-writer-wins across drains
     /// when the earlier one went to graphics and this one uses the copy queue.
     fn before_heap_copy(&self, host: &Host) {
+        if crate::queues::uploads_in_line() {
+            return;
+        }
         let fence = &host.fences[crate::queues::GRAPHICS];
         wait_for_scatter(
             &self.waited,
@@ -10152,7 +10191,12 @@ impl Host {
             None => self.closed_list(crate::allocators::COPY)?,
         };
         match crate::submitzones::host(|| crate::allocators::open(crate::allocators::COPY, &list)) {
-            Ok(lease) => Some((lease, list)),
+            Ok(lease) => {
+                if crate::queues::uploads_in_line() {
+                    crate::cardzones::layer(&list, true, "layer: uploads in line");
+                }
+                Some((lease, list))
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "copy queue: no list");
                 None
@@ -10249,6 +10293,11 @@ impl Host {
     /// under the lock of [`Host::copy_waited`], so that whatever any thread
     /// sends to the queue after it returns is behind the copies.
     fn behind_copies(&self, queue: usize) {
+        if queue == crate::queues::GRAPHICS && crate::queues::uploads_in_line() {
+            // The copies are on this very queue, ahead of what is sent from here on.
+            SLAB_ZEROS_UNWAITED.store(false, Ordering::Relaxed);
+            return;
+        }
         self.signal_copies();
         let value = self.copy_sent.load(Ordering::Acquire);
         let mut waited = self.copy_waited.lock().unwrap_or_else(|e| e.into_inner());
@@ -12452,6 +12501,10 @@ impl Host {
     /// queue's wait for the copy queue ([`Host::behind_copies`]) is for a
     /// signal the copy queue got before or gets behind this.
     fn copies_behind_tiles(&self) {
+        if crate::queues::uploads_in_line() {
+            // The mappings were made on this very queue, ahead of the copies.
+            return;
+        }
         let value = self.tiles_sent.load(Ordering::Relaxed);
         if value <= self.tiles_waited.load(Ordering::Relaxed) {
             return;
@@ -13006,7 +13059,8 @@ impl Host {
                 self.small_send(this_submission, prelude_sends.as_mut(), &mut copy_batch);
             }
             // Only large DMA is worth starting during CPU preparation.
-            if copy_batch.flush_early() {
+            // (In line nothing runs ahead of the lists for it: one list is enough.)
+            if copy_batch.flush_early() && !crate::queues::uploads_in_line() {
                 copy_batch.publish(self, this_submission);
             }
         }

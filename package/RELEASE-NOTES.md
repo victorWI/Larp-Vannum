@@ -1,5 +1,6 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- New in 0.4.3: each frame's small updates go to the graphics card on one queue instead of two. The card stood still about 4 ms a frame waiting for the second one on an RX 6650 XT. `LARP_UPLOADS_IN_LINE = 0` in `vannum.ini` goes back. The launcher shows Vannum's own version, without the VODKA buttons.
 - New in 0.4.2: fixes the crash (0x887A0006) right after the loading screen on RX 6000 cards. Ray tracing now waits until the card has finished the world's first scene data. New installs render at 960x540 and scale up, as LarpCity did.
 - New in 0.4.1: pressing Play or Prepare downloads the files Vannum needs (Direct3D, FSR, SDL) by itself. 0.4.0 stopped with Direct3D error 0x887E0003 until you installed them under System.
 - New look for the launcher, in the colours of the logo. The in-game panels (F9, F10) use them too.

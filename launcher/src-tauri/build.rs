@@ -2,6 +2,14 @@ use std::{env, fs, path::PathBuf};
 
 include!("../../crates/larp-gpu/src/retired_shaders.rs");
 
+/// Larp-Vannum's own version, which the launcher shows. Cargo.toml keeps VODKA's.
+fn emit_vannum_version() {
+    let file = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../VANNUM_VERSION");
+    println!("cargo:rerun-if-changed={}", file.display());
+    let version = fs::read_to_string(file).expect("VANNUM_VERSION");
+    println!("cargo:rustc-env=VANNUM_VERSION={}", version.trim());
+}
+
 fn emit_shipped_shaders() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let shaders_dir = manifest_dir.join("../../shaders/replace");
@@ -48,6 +56,7 @@ fn emit_shipped_shaders() {
 }
 
 fn main() {
+    emit_vannum_version();
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-changed=icons/icon.png");
     // Release identity checked by scripts/build-release.ps1 (see apps/larp/build.rs).

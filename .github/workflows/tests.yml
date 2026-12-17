@@ -22,6 +22,8 @@ jobs:
       - run: cargo test --locked -p larp-hle --lib first_run_choices
       - run: cargo test --locked -p larp-gpu --lib overlay
       - run: cargo test --locked -p larp-gpu --lib first_tops
+      - run: cargo test --locked -p larp-gpu --lib uploads_in_line
+      - run: cargo test --locked -p larp-gpu --lib host::copy
       - run: cargo test --locked -p larp-hle --lib inflate_cache
       - uses: actions/setup-node@v4
         with:

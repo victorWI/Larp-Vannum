@@ -58,52 +58,6 @@
   font-weight: 700;
 }
 
-.rail-links {
-  gap: 0;
-  margin-bottom: 6px;
-}
-
-.rail-link,
-.rail-link.kofi {
-  min-height: 34px;
-  padding: 4px 12px;
-  gap: 12px;
-  background: transparent;
-  color: var(--fg-muted);
-}
-
-.rail-link:hover,
-.rail-link.kofi:hover {
-  background: color-mix(in srgb, var(--fg) 4%, transparent);
-  color: var(--fg);
-}
-
-.rail-link-icon,
-.rail-link-icon svg,
-.rail-link.kofi .rail-link-icon svg {
-  width: 17px;
-  height: 17px;
-}
-
-.rail-link-icon {
-  filter: grayscale(1);
-  opacity: 0.75;
-}
-
-/* Its white disc would vanish on a light frame. */
-:root:is([data-theme="paper"], [data-theme="chalk"]) .rail-link:not(.kofi) .rail-link-icon {
-  filter: grayscale(1) invert(1);
-}
-
-.rail-link-text strong {
-  font-size: 13px;
-  font-weight: 560;
-}
-
-.rail-link-text small {
-  display: none;
-}
-
 .rail-update-btn {
   min-height: 38px;
   background: transparent;

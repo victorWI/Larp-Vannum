@@ -32,6 +32,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 | **Preset file** `vannum.ini`, read by the program itself, so it works from any launcher | `apps/larp/src/preset.rs` | New |
 | **First-run settings** taken from what runs steadily on this PC | `package/vannum-settings.ini` | New |
 | **Own launcher**: own look, name, icon and data folder; never replaces itself with a VODKA release | `launcher/` (look: `src/vannum.css`, `src/brand.ts`) | New |
+| **Uploads in line**: the frame's small copies go on the graphics queue, so it no longer waits for a copy queue (`LARP_UPLOADS_IN_LINE`) | `crates/larp-gpu/src/host.rs`, `queues.rs` | Aims at 3.9 ms of a 32.7 ms frame measured idle here. Not yet tried in the game |
 | **No ray tracing before its scene exists**: the first world frames trace nothing until the card has finished the first scene builds, against a GPU hang on RX 6000 | `crates/larp-gpu/src/rt.rs` (`FirstTops`) | New, seen twice on this PC before it |
 | **Installer** and a release for every new `VANNUM_VERSION` | `scripts/vannum-setup.nsi`, `.github/workflows/build.yml` | New |
 | **More RAM for unpacked game data**: 1 GB instead of 512 MB | `package/vannum.ini` (`LARP_INFLATE_CACHE_MB`) | Not yet tried in the game |
