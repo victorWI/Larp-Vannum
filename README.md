@@ -37,6 +37,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 | **Automatic draw distance**: goes down in steps under 30 fps and comes back with room to spare (`LARP_AUTO_DETAIL`) | `crates/larp-hle/src/settings/autodetail.rs` | Beta. Not the render resolution: one change of that stood still for 2.3 s here |
 | **Spread ray tracing updates**: skinned shapes are updated every second frame, half each frame (`LARP_RT_SPREAD_UPDATES`) | `crates/larp-gpu/src/rtspread.rs` | Beta. Not updating the top level in place: D3D12 forbids it when the list of objects changes, and RDNA 2 hangs on a broken one |
 | **A/B test in a measuring run**: the heap's grouped copy and the spread updates go on and off every report (`LARP_AB_TEST`), read by `scripts/ab_report.py` | `crates/larp-gpu/src/abtest.rs` | New |
+| **F10 menu and shader loading screen** in Vannum's own look: smooth letters (Archivo, OFL), fewer rows, Left/Right changes a value at once | `crates/larp-gpu/src/overlay/sans.rs`, `crates/larp-hle/src/settings/menu.rs` | New |
 | **Tiled memory sharing** on Radeon (`LARP_ALIAS_TILED`), VODKA's own | `package/vannum.ini` | Off, to be tested alone |
 | **Installer** and a release for every new `VANNUM_VERSION` | `scripts/vannum-setup.nsi`, `.github/workflows/build.yml` | New |
 | **More RAM for unpacked game data**: 1 GB instead of 512 MB | `package/vannum.ini` (`LARP_INFLATE_CACHE_MB`) | Not yet tried in the game |

@@ -25,6 +25,8 @@ jobs:
       - run: cargo test --locked -p larp-gpu --lib uploads_in_line
       - run: cargo test --locked -p larp-gpu --lib host::copy
       - run: cargo test --locked -p larp-gpu --lib spread_updates
+      - run: cargo test --locked -p larp-gpu --lib pipeline_banner
+      - run: cargo test --locked -p larp-gpu --lib pipeline_progress
       - run: cargo test --locked -p larp-gpu --lib ab_test
       - run: cargo test --locked -p larp-gpu --lib scatter
       - run: cargo test --locked -p larp-gpu --lib vendor

@@ -2427,15 +2427,15 @@ impl ProgressWindow {
         let (headline, detail) = if loading {
             let detail = match work {
                 ProgressWork::Compiling => Some("Compiling missing shaders..."),
-                ProgressWork::Building => Some("Building pipelines..."),
+                ProgressWork::Building => Some("Building shaders..."),
                 _ => None,
             };
             ("Loading shaders from cache...", detail)
         } else {
             let headline = match work {
                 ProgressWork::Compiling => "Compiling shaders...",
-                ProgressWork::Building => "Building pipelines...",
-                ProgressWork::Preparing | ProgressWork::Unknown => "Preparing pipelines...",
+                ProgressWork::Building => "Building shaders...",
+                ProgressWork::Preparing | ProgressWork::Unknown => "Preparing shaders...",
             };
             (headline, None)
         };
@@ -2521,33 +2521,35 @@ fn progress(baseline: ProgressCounts) {
 
 fn progress_panel(text: ProgressText, made: u64, of: u64, pressure: Option<Pressure>) -> crate::overlay::Panel {
     use crate::overlay::{Band, Panel, Row, Span, Tone};
-    const COLUMNS: u16 = 40;
-    let mut panel = Panel { columns: COLUMNS, rows: Vec::with_capacity(5) };
-    for line in [Some(text.headline), text.detail].into_iter().flatten() {
-        panel.rows.push(Row {
-            band: Band::Plain,
-            spans: vec![Span { column: 0, text: line.into(), tone: Tone::Text }],
-        });
-    }
+    const COLUMNS: u16 = 48;
+    let line = |text: String, tone| Span { column: 0, text, tone };
+    // Against the right side ([`crate::overlay`]'s smooth letters).
+    let right = |text: String, tone| Span { column: COLUMNS.saturating_sub(text.chars().count() as u16), text, tone };
+    let row = |spans| Row { band: Band::Plain, spans };
+    let mut head = vec![line(text.headline.into(), Tone::Heading)];
+    let mut rows = Vec::with_capacity(4);
     if text.meter && of != 0 {
-        // Reserve ten columns for the label and gap even for extreme counts.
-        let count = if of < 10_000_000_000_000 {
-            format!("{made} / {of}")
-        } else {
-            format!("{:.5e} / {:.5e}", made as f64, of as f64)
-        };
+        let made = made.min(of);
+        // Never 100% before the last one is done.
+        let percent = (u128::from(made) * 100 / u128::from(of)) as u64;
+        head.push(right(format!("{percent}%"), Tone::Heading));
+        rows.push(row(head));
         let filled = (u128::from(made) * u128::from(u16::MAX) / u128::from(of)) as u16;
-        panel.rows.push(Row {
-            band: Band::Plain,
-            spans: vec![
-                Span { column: 0, text: "Pipelines".into(), tone: Tone::Text },
-                Span { column: COLUMNS.saturating_sub(count.len() as u16), text: count, tone: Tone::Value },
-            ],
-        });
-        panel.rows.push(Row {
-            band: Band::Meter { parts: vec![(filled, crate::overlay::accent_rgb())], mark: None, thick: 4 },
+        rows.push(Row {
+            band: Band::Meter { parts: vec![(filled, crate::overlay::accent_rgb())], mark: None, thick: 6 },
             spans: Vec::new(),
         });
+        // A long list is a first start's, or one after an update.
+        let about = text.detail.unwrap_or(if of >= LONG_LIST { "The next start is much shorter" } else { "" });
+        rows.push(row(vec![
+            line(about.into(), Tone::Dim),
+            right(format!("{} of {}", thousands(made), thousands(of)), Tone::Dim),
+        ]));
+    } else {
+        rows.push(row(head));
+        if let Some(detail) = text.detail {
+            rows.push(row(vec![line(detail.into(), Tone::Dim)]));
+        }
     }
     if let Some(Pressure { resource, slots }) = pressure {
         let resource = match resource {
@@ -2555,16 +2557,28 @@ fn progress_panel(text: ProgressText, made: u64, of: u64, pressure: Option<Press
             super::MemoryLimit::Ram => "available RAM",
         };
         let workers = if slots == 1 { "worker" } else { "workers" };
-        panel.rows.push(Row {
-            band: Band::Plain,
-            spans: vec![Span {
-                column: 0,
-                text: format!("Low {resource} - up to {slots} {workers}"),
-                tone: Tone::Value,
-            }],
-        });
+        rows.push(row(vec![line(format!("Low {resource} - up to {slots} {workers}"), Tone::Later)]));
     }
-    panel
+    Panel { columns: COLUMNS, rows }
+}
+
+/// Pipelines of a list that takes minutes.
+const LONG_LIST: u64 = 2_000;
+
+/// `12345` as `12,345`; past what a panel holds, in short.
+fn thousands(n: u64) -> String {
+    if n >= 10_000_000_000 {
+        return format!("{:.2e}", n as f64);
+    }
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
 }
 
 /// Title pipelines created (with shaders): graphics and mesh, compute.
@@ -4052,8 +4066,8 @@ mod tests {
     fn pipeline_banner_uses_only_measured_activity() {
         let empty = ProgressCounts::default();
         let loading = "Loading shaders from cache...";
-        let preparing = "Preparing pipelines...";
-        let building = "Building pipelines...";
+        let preparing = "Preparing shaders...";
+        let building = "Building shaders...";
         let compiling = "Compiling shaders...";
         let missing = "Compiling missing shaders...";
         for (counts, headline, detail) in [
@@ -4102,7 +4116,7 @@ mod tests {
         assert_eq!(loading.detail, None);
         assert_ne!(loading, mixed);
         let stale = window.tick(warm, 4, 12, false);
-        assert_eq!(stale.headline, "Preparing pipelines...");
+        assert_eq!(stale.headline, "Preparing shaders...");
         assert_eq!(stale.detail, None);
     }
 
@@ -4150,22 +4164,25 @@ mod tests {
             detail: Some("Compiling missing shaders..."),
             meter: true,
         };
-        for (made, of) in [(123_456, 654_321), (u64::MAX, u64::MAX)] {
+        for (made, of) in [(123_456, 654_321), (u64::MAX, u64::MAX), (7, 5)] {
             let panel = progress_panel(text, made, of, None);
-            assert_eq!(panel.columns, 40);
-            assert_eq!(panel.rows.len(), 4);
-            assert_eq!(panel.rows[0].spans[0].text, text.headline);
-            assert_eq!(panel.rows[1].spans[0].text, text.detail.unwrap());
-            let [label, value] = panel.rows[2].spans.as_slice() else { panic!("expected pipeline count") };
-            assert_eq!(label.text, "Pipelines");
-            assert!(label.text.len() < usize::from(value.column));
-            assert_eq!(usize::from(value.column) + value.text.len(), 40);
+            assert_eq!(panel.rows.len(), 3);
+            let [headline, percent] = panel.rows[0].spans.as_slice() else { panic!("expected a headline and a percentage") };
+            assert_eq!(headline.text, text.headline);
+            assert_eq!(percent.text, if of == 654_321 { "18%" } else { "100%" });
+            let crate::overlay::Band::Meter { parts, .. } = &panel.rows[1].band else { panic!("missing meter") };
+            assert_eq!(parts[0].0, if of == 654_321 { 12_365 } else { u16::MAX });
+            let [detail, count] = panel.rows[2].spans.as_slice() else { panic!("expected the detail and the count") };
+            assert_eq!(detail.text, text.detail.unwrap());
             if of == 654_321 {
-                assert_eq!(value.text, "123456 / 654321");
+                assert_eq!(count.text, "123,456 of 654,321");
             }
-            let crate::overlay::Band::Meter { parts, .. } = &panel.rows[3].band else { panic!("missing meter") };
-            assert_eq!(parts[0].0, if made == of { u16::MAX } else { 12_365 });
+            for right in [percent, count] {
+                assert_eq!(usize::from(right.column) + right.text.len(), usize::from(panel.columns));
+            }
+            assert!(detail.text.len() < usize::from(count.column));
         }
+        assert_eq!(["0", "999", "1,000", "1,234,567"], [0, 999, 1_000, 1_234_567].map(thousands));
     }
 
     #[test]
@@ -4867,7 +4884,7 @@ mod tests {
         assert_eq!(queue.push(&p, QUEUED), Some(true));
         let text = ProgressText {
             headline: "Loading shaders from cache...",
-            detail: Some("Building pipelines..."),
+            detail: Some("Building shaders..."),
             meter: true,
         };
         for (commit, phys, message) in [

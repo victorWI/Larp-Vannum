@@ -414,6 +414,12 @@ pub(crate) fn policy() -> &'static HostPolicy {
     HOST.get().unwrap_or_else(|| &UNSELECTED)
 }
 
+/// Whether the card takes what only NVIDIA's do (DLSS and its denoiser, Reflex), for the
+/// settings menu to leave those rows out elsewhere.
+pub fn nvidia_extras() -> bool {
+    policy().vendor == Vendor::Nvidia
+}
+
 /// Before any worker, heap probe or cache key (vodka-rdna 830c64b, 48f5910).
 pub(crate) fn init(
     vendor_id: u32,

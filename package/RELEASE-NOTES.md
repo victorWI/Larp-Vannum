@@ -1,5 +1,9 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.1 beta**: the F10 menu and the shader loading screen are redrawn in Vannum's own colours, with smooth letters.
+  - Left and Right change a setting directly. Tab or LB/RB goes to the next page.
+  - Rows that do nothing on your PC are gone: NVIDIA-only options on a Radeon, HDR levels without HDR.
+  - What needs a restart or freezes for a moment says so. Everything else just takes effect.
 - **New in 0.5.0 beta**, three things to test. Each has its own line in `vannum.ini`:
   - `LARP_AUTO_DETAIL`: the draw distance follows the frame rate. Under 30 fps it goes down in steps, with room to spare it comes back. It changes without a freeze, which the render resolution does not.
   - `LARP_RT_SPREAD_UPDATES`: moving shapes in reflections are updated every second frame, half of them each frame.

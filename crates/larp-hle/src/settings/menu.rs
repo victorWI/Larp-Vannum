@@ -10,7 +10,7 @@ mod fov;
 use std::time::{Duration, Instant};
 
 use larp_game::settings::{Page, Target, When};
-use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone, advisor};
+use larp_gpu::overlay::{self, Band, Panel, Row, Span, THUMB, TRACK, Tone, advisor};
 
 use crate::modules::gameinput::mnk;
 use crate::vehicle::AutoCenterMode;
@@ -57,15 +57,13 @@ const VALUE_AT: u16 = 34;
 const WHEN_AT: u16 = 60;
 /// Rows of the selected option's description.
 const ABOUT_ROWS: usize = 2;
-/// Rows of when its change takes effect.
-const EFFECT_ROWS: usize = 2;
 
 const PICTURE_PAGE: usize = 0;
 const HDR_FX_PAGE: usize = 1;
 const UNTESTED_PAGE: usize = 2;
 const CONTROLS_PAGE: usize = 3;
 const PAGE_COUNT: usize = 4;
-const PAGE_NAMES: [&str; PAGE_COUNT] = ["Picture", "HDR & FX", "Untested", "Controls"];
+const PAGE_NAMES: [&str; PAGE_COUNT] = ["Performance", "Picture", "Advanced", "Controls"];
 
 const AIM_SENS_STEPS: &[f32] = &[
     0.0004, 0.0006, 0.0008, 0.0010, 0.0012, 0.0015, 0.0018, 0.0022, 0.0026, 0.0030, 0.0040, 0.0050,
@@ -176,6 +174,22 @@ pub(super) struct Menu {
     limiter_seen: u64,
 }
 
+/// Larp-Vannum: rows that do nothing on this PC are left out of F10 (the file keeps them):
+/// what only NVIDIA's cards have, and the HDR levels while the picture is not HDR.
+fn idle_here(key: &str, nvidia: bool, hdr: bool) -> bool {
+    match key {
+        "upscaler_sharpener" | "ray_reconstruction" | "neural_rendering" | "neural_rendering_scale" | "reflex"
+        | "frame_warp" | "frame_warp_reach" => !nvidia,
+        "hdr_peak_brightness" | "hdr_black_level" | "hdr_brightness" | "hdr_paper_white" => !hdr,
+        _ => false,
+    }
+}
+
+/// [`idle_here`] of the card and picture there are. The tests look at every row.
+fn shown_here(key: &str) -> bool {
+    cfg!(test) || !idle_here(key, larp_gpu::nvidia_extras(), larp_gpu::hdr::hdr_active())
+}
+
 /// Split `[picture]` only in F10. New settings stay on Picture unless routed here.
 fn picture_page(key: &str) -> usize {
     match key {
@@ -194,7 +208,7 @@ fn on_page(s: &State, page: usize) -> Vec<usize> {
     (0..s.opts.len())
         .filter(|&i| {
             let def = s.opts[i].def;
-            if def.at_launch() || def.ini_only() {
+            if def.at_launch() || def.ini_only() || !shown_here(def.key) {
                 return false;
             }
             match def.page {
@@ -594,6 +608,52 @@ fn edit_setting(s: &mut State, o: usize, e: usize, act: u32) {
     }
 }
 
+/// The choice a value moves to by one step left or right of where it stands, stopping at the
+/// ends: from its own value, or from the choice the default is.
+fn neighbour(opt: &super::Opt, right: bool) -> Option<usize> {
+    let def = opt.def;
+    let default = || {
+        let same = |text: &str| def.choices.iter().position(|c| c.text.eq_ignore_ascii_case(text));
+        def.target.layer_default().and_then(same).or_else(|| {
+            let v = opt.title?;
+            def.choices.iter().position(|c| (c.value - v).abs() < 1e-4)
+        })
+    };
+    let Some(mut at) = opt.wanted.or_else(default) else {
+        // Nothing is known of the default: from before the first or behind the last.
+        return (if right { 0..def.choices.len() } else { 0..0 }).find(|&i| !hidden(def, i + 1));
+    };
+    loop {
+        at = if right { at + 1 } else { at.checked_sub(1)? };
+        if at >= def.choices.len() {
+            return None;
+        }
+        if !hidden(def, at + 1) {
+            return Some(at);
+        }
+    }
+}
+
+/// Left or right on a setting: what takes effect at once is changed at once. What makes the
+/// title stop for a moment, or waits for the next start, is only shown until A or Enter.
+fn step_setting(s: &mut State, o: usize, act: u32) {
+    if let Some(var) = s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
+        s.menu.note = Some(format!("Set by {var}, not changed here."));
+        return;
+    }
+    if s.opts[o].def.target == Target::FirstPersonFov {
+        s.menu.edit = Some(index(s.opts[o].wanted));
+        fov::adjust(s, o, index(s.opts[o].wanted), act & (LEFT | RIGHT));
+        return;
+    }
+    let Some(to) = neighbour(&s.opts[o], act & RIGHT != 0) else { return };
+    if matches!(s.opts[o].when(s.live), When::Now) {
+        change(s, o, Some(to));
+    } else {
+        s.menu.edit = Some(index(Some(to)));
+    }
+}
+
 fn act_on_controls(s: &mut State, act: u32) {
     let list = control_rows(s);
     let at = s.menu.cursor[CONTROLS_PAGE].min(list.len().saturating_sub(1));
@@ -623,10 +683,22 @@ fn act_on_controls(s: &mut State, act: u32) {
         s.menu.cursor[CONTROLS_PAGE] = (at + list.len() - 1) % list.len();
     } else if act & DOWN != 0 {
         s.menu.cursor[CONTROLS_PAGE] = (at + 1) % list.len();
-    } else if act & (LEFT | PREV_PAGE) != 0 {
+    } else if act & PREV_PAGE != 0 {
         s.menu.page = (s.menu.page + PAGE_COUNT - 1) % PAGE_COUNT;
-    } else if act & (RIGHT | NEXT_PAGE) != 0 {
+    } else if act & NEXT_PAGE != 0 {
         s.menu.page = (s.menu.page + 1) % PAGE_COUNT;
+    } else if act & (LEFT | RIGHT) != 0 {
+        if let ControlRow::PadSetting(o) = row {
+            step_setting(s, o, act);
+        } else if let n @ 1.. = control_choice_count(row)
+            && mnk::enabled()
+        {
+            let now = control_current_idx(row);
+            let to = if act & RIGHT != 0 { (now + 1).min(n - 1) } else { now.saturating_sub(1) };
+            if to != now {
+                apply_control_choice(s, row, to);
+            }
+        }
     } else if act & CONFIRM != 0 {
         if let ControlRow::PadSetting(o) = row {
             s.menu.edit = Some(index(s.opts[o].wanted));
@@ -685,10 +757,12 @@ fn act_on(s: &mut State, act: u32) {
         s.menu.cursor[page] = (at + list.len() - 1) % list.len();
     } else if act & DOWN != 0 {
         s.menu.cursor[page] = (at + 1) % list.len();
-    } else if act & (LEFT | PREV_PAGE) != 0 {
+    } else if act & PREV_PAGE != 0 {
         s.menu.page = (page + PAGE_COUNT - 1) % PAGE_COUNT;
-    } else if act & (RIGHT | NEXT_PAGE) != 0 {
+    } else if act & NEXT_PAGE != 0 {
         s.menu.page = (page + 1) % PAGE_COUNT;
+    } else if act & (LEFT | RIGHT) != 0 {
+        step_setting(s, o, act);
     } else if act & CONFIRM != 0 {
         match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
             Some(var) => {
@@ -802,32 +876,79 @@ fn when_text(when: When) -> (&'static str, Tone) {
 }
 
 fn title_bar(page: usize) -> Row {
+    // The drawing sets the tabs against the right side, the open one raised.
     let mut title = vec![span(1, "Settings", Tone::Heading)];
-    // Reserve two bracket columns per tab and one space after each.
     let mut column = COLUMNS - PAGE_NAMES.iter().map(|name| name.len() as u16 + 3).sum::<u16>();
     for (i, name) in PAGE_NAMES.iter().enumerate() {
-        let tone = if i == page { Tone::Value } else { Tone::Dim };
-        let text = if i == page {
-            format!("[{name}]")
-        } else {
-            format!(" {name} ")
-        };
-        let width = text.len() as u16 + 1;
-        title.push(span(column, text, tone));
-        column += width;
+        title.push(span(column, *name, if i == page { Tone::Value } else { Tone::Dim }));
+        column += name.len() as u16 + 3;
     }
     row(Band::Title, title)
 }
+
+/// What stands at the end of a row: nothing for a change that shows at once.
+fn when_word(when: &'static str) -> Option<Span> {
+    match when {
+        "next start" => Some(span(WHEN_AT, "after a restart", Tone::Dim)),
+        "now, resets" => Some(span(WHEN_AT, "short freeze", Tone::Dim)),
+        "rebind" | "now" => None,
+        other => Some(span(WHEN_AT, other, Tone::Dim)),
+    }
+}
+
+/// A value as it stands: one of one's own stands out from the game's or the layer's.
+fn value_tone(own: bool) -> Tone {
+    if own { Tone::Value } else { Tone::Dim }
+}
+
+/// A value's text in the menu's words: the title's own is the game's.
+fn plain(text: String) -> String {
+    match text.strip_prefix("title") {
+        Some("") => "game default".to_owned(),
+        Some(rest) => format!("game default{rest}"),
+        None => text,
+    }
+}
+
+/// A value being chosen.
+fn choosing(value: &str) -> [Span; 2] {
+    [span(VALUE_AT, format!("\u{2039} {value} \u{203a}"), Tone::Heading), span(WHEN_AT, "Enter to set", Tone::Value)]
+}
+
+/// Along the list's right side: how much of it shows, and where (nothing if all does).
+fn scroll_mark(slot: usize, top: usize, len: usize) -> Option<Span> {
+    (len > VISIBLE).then(|| {
+        let (from, to) = (top * VISIBLE / len, ((top + VISIBLE) * VISIBLE).div_ceil(len));
+        let sign = if (from..to).contains(&slot) { THUMB } else { TRACK };
+        span(COLUMNS - 1, sign.to_string(), Tone::Dim)
+    })
+}
+
+/// The panel's end: what the row under the cursor is for, how it stands, and the keys.
+fn foot(rows: &mut Vec<Row>, about: &str, status: Row, hints: &str) {
+    rows.push(rule());
+    let mut about = wrap(about, (COLUMNS + 32) as usize);
+    about.resize(ABOUT_ROWS, String::new());
+    for line in about.into_iter().take(ABOUT_ROWS) {
+        rows.push(row(Band::Plain, vec![span(0, line, Tone::Text)]));
+    }
+    rows.push(status);
+    rows.push(rule());
+    rows.push(row(Band::Plain, vec![span(0, hints, Tone::Dim)]));
+}
+
+const HINTS: &str = "Up/Down  move      Left/Right  change      Tab or LB/RB  next page      B or Esc  close";
+const CHOOSE_HINTS: &str = "Left/Right  choose      A or Enter  set      B or Esc  cancel";
 
 /// Where the `Limiter:` row's text starts: after its label, the text has
 /// [`advisor::SUMMARY_MOST`] columns.
 const LIMITER_AT: u16 = 10;
 
-/// What limits the frame rate now (`larp_gpu::overlay::advisor`), under
-/// the title on every page, so opening F10 says what to change.
+/// What limits the frame rate now (`larp_gpu::overlay::advisor`), at the foot of the
+/// Performance page while the row under the cursor has nothing to say.
 fn limiter_row() -> Row {
     let (text, tone) = advisor::limiter();
-    row(Band::Plain, vec![span(1, "Limiter:", Tone::Dim), span(LIMITER_AT, text, tone)])
+    row(Band::Plain, vec![span(0, "Limit now", Tone::Dim), span(LIMITER_AT, text, tone)])
 }
 
 fn control_row_view(s: &State, r: ControlRow) -> (&'static str, String, &'static str, &'static str) {
@@ -918,18 +1039,7 @@ fn show_controls(s: &State) {
     let list = control_rows(s);
     let at = s.menu.cursor[CONTROLS_PAGE].min(list.len().saturating_sub(1));
     let top = s.menu.top[CONTROLS_PAGE];
-    let mut rows = Vec::new();
-    rows.push(title_bar(CONTROLS_PAGE));
-    rows.push(limiter_row());
-    rows.push(row(
-        Band::Plain,
-        vec![
-            span(1, "Controller and Mouse & Keyboard (use Classic for mouse input).", Tone::Dim),
-            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
-        ],
-    ));
-    rows.push(rule());
-
+    let mut rows = vec![title_bar(CONTROLS_PAGE), rule()];
     for slot in 0..VISIBLE {
         let Some(&item) = list.get(top + slot) else {
             rows.push(row(Band::Plain, Vec::new()));
@@ -937,67 +1047,36 @@ fn show_controls(s: &State) {
         };
         let selected = top + slot == at;
         let (label, value, when, _) = control_row_view(s, item);
-        let label_tone = if selected { Tone::Heading } else { Tone::Text };
-        let when_tone = match when {
-            "next start" => Tone::Later,
-            "rebind" => Tone::Dim,
-            _ => Tone::Now,
-        };
-        let mut spans = vec![span(LABEL_AT, label, label_tone)];
+        let mut spans = vec![span(LABEL_AT, label, if selected { Tone::Heading } else { Tone::Text })];
         if selected && s.menu.rebind.is_some() {
-            spans.push(span(VALUE_AT, "[ Press key... ]", Tone::Later));
-            spans.push(span(WHEN_AT, "listening", Tone::Later));
+            spans.push(span(VALUE_AT, "Press a key...", Tone::Later));
         } else if let Some(e) = s.menu.edit.filter(|_| selected) {
-            let value = match item {
+            spans.extend(choosing(&match item {
                 ControlRow::PadSetting(o) => s.opts[o].text(pick(e)),
                 _ => control_choice_text(item, e),
-            };
-            spans.push(span(VALUE_AT, format!("< {value} >"), Tone::Value));
-            spans.push(span(WHEN_AT, when, when_tone));
+            }));
         } else {
-            spans.push(span(VALUE_AT, value, Tone::Value));
-            spans.push(span(WHEN_AT, when, when_tone));
+            let own = !matches!(item, ControlRow::PadSetting(o) if s.opts[o].wanted.is_none());
+            spans.push(span(VALUE_AT, value, value_tone(own)));
+            spans.extend(when_word(when));
         }
+        spans.extend(scroll_mark(slot, top, list.len()));
         rows.push(row(if selected { Band::Selected } else { Band::Plain }, spans));
     }
 
-    rows.push(rule());
-    let about_text = list.get(at).map_or("", |&item| control_row_view(s, item).3);
-    let mut about = wrap(about_text, (COLUMNS - 2) as usize);
-    about.resize(ABOUT_ROWS, String::new());
-    for line in about.into_iter().take(ABOUT_ROWS) {
-        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
-    }
-
+    let about = list.get(at).map_or("", |&item| control_row_view(s, item).3);
     let pad = match list.get(at) {
         Some(&ControlRow::PadSetting(o)) => Some(&s.opts[o]),
         _ => None,
     };
-    let effect_text = if pad.is_some() {
-        "Saved to settings.ini. Applies during gameplay. Menus always use the original stick response.".to_owned()
-    } else if s.menu.rebind.is_some() {
-        "Press any keyboard key or Mouse1..Mouse5 to bind. Esc cancels; Delete clears.".to_owned()
-    } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
-        format!("Default: {}. Applies immediately and saves to bindings.ini.", mnk::CONTROLS[i].default_text)
-    } else {
-        "Applies immediately and saves to bindings.ini. Hotkeys: F5 on-foot, F6 cursor, F8 auto-center, [/] sens.".to_owned()
-    };
-    let mut effect = wrap(&effect_text, (COLUMNS - 2) as usize);
-    effect.resize(EFFECT_ROWS, String::new());
-    for line in effect.into_iter().take(EFFECT_ROWS) {
-        rows.push(row(
-            Band::Plain,
-            vec![span(1, line, if s.menu.rebind.is_some() { Tone::Later } else { Tone::Now })],
-        ));
-    }
-
     let status = s.menu.note.clone().unwrap_or_else(|| {
         if let Some(o) = pad {
             return super::ours_status(o.def);
         }
-        match mnk::bindings_path() {
-            Some(p) => format!("File: {}", p.display()),
-            None => "Inactive: Mouse & Keyboard disabled (LARP_MNK=0, Enabled=0, or invalid bindings.ini).".to_owned(),
+        match (mnk::bindings_path(), list.get(at)) {
+            (None, _) => "Off: mouse and keyboard are disabled, or bindings.ini has a mistake.".to_owned(),
+            (_, Some(&ControlRow::Bind(i))) => format!("Default: {}", mnk::CONTROLS[i].default_text),
+            _ => String::new(),
         }
     });
     let max_status = (COLUMNS - 2) as usize;
@@ -1014,16 +1093,16 @@ fn show_controls(s: &State) {
     } else {
         status
     };
-    rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
-    rows.push(rule());
     let hints = if s.menu.rebind.is_some() {
-        "Press key or Mouse1-5   Esc cancel   Delete clear"
+        "Press a key or mouse button      Esc  cancel      Delete  clear"
     } else if s.menu.edit.is_some() {
-        "Left/Right choose   A/Enter set   B/Esc cancel"
+        CHOOSE_HINTS
+    } else if let Some(ControlRow::Bind(_)) = list.get(at) {
+        "Enter  choose a new key      Tab or LB/RB  next page      B or Esc  close"
     } else {
-        "Up/Down move  Left/Right tab  Enter edit/rebind  Esc close  F10 hide"
+        HINTS
     };
-    rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
+    foot(&mut rows, about, row(Band::Plain, vec![span(0, status, Tone::Dim)]), hints);
     overlay::show(Panel { columns: COLUMNS, rows });
 }
 
@@ -1039,23 +1118,7 @@ fn show(s: &mut State) {
     let list = on_page(s, page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let top = s.menu.top[page];
-    let mut rows = Vec::new();
-    rows.push(title_bar(page));
-    rows.push(limiter_row());
-    let about_page = match page {
-        PICTURE_PAGE => "Display, performance, upscaling, and world density.",
-        HDR_FX_PAGE => "HDR, camera, screen effects, and overlay options.",
-        UNTESTED_PAGE => "Read by the title; their effect on this host is not known.",
-        _ => unreachable!("Controls has its own panel"),
-    };
-    rows.push(row(
-        Band::Plain,
-        vec![
-            span(1, about_page, Tone::Dim),
-            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
-        ],
-    ));
-    rows.push(rule());
+    let mut rows = vec![title_bar(page), rule()];
     for slot in 0..VISIBLE {
         let Some(&o) = list.get(top + slot) else {
             rows.push(row(Band::Plain, Vec::new()));
@@ -1065,7 +1128,9 @@ fn show(s: &mut State) {
         let selected = top + slot == at;
         if opt.def.target == Target::FirstPersonFov {
             let edit = s.menu.edit.filter(|_| selected);
-            rows.push(fov::row(opt, selected, edit));
+            let mut fov = fov::row(opt, selected, edit);
+            fov.spans.extend(scroll_mark(slot, top, list.len()));
+            rows.push(fov);
             if selected || s.menu.edit.is_none() {
                 s.menu.slider = Some(previous.take().unwrap_or_else(|| fov::Slider::new(top + slot, o)));
             }
@@ -1076,23 +1141,15 @@ fn show(s: &mut State) {
         match (&opt.env, s.menu.edit.filter(|_| selected)) {
             (Some((text, _)), _) => {
                 spans.push(span(VALUE_AT, text.clone(), Tone::Fixed));
-                spans.push(span(WHEN_AT, "environment", Tone::Fixed));
+                spans.push(span(WHEN_AT, "set elsewhere", Tone::Fixed));
             }
-            (None, Some(e)) => {
-                spans.push(span(
-                    VALUE_AT,
-                    format!("< {} >", opt.text(pick(e))),
-                    Tone::Value,
-                ));
-                let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
-            }
+            (None, Some(e)) => spans.extend(choosing(&plain(opt.text(pick(e))))),
             (None, None) => {
-                spans.push(span(VALUE_AT, opt.text(opt.wanted), Tone::Value));
-                let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
+                spans.push(span(VALUE_AT, plain(opt.text(opt.wanted)), value_tone(opt.wanted.is_some())));
+                spans.extend(when_word(when_text(opt.when(s.live)).0));
             }
         }
+        spans.extend(scroll_mark(slot, top, list.len()));
         rows.push(row(
             if selected {
                 Band::Selected
@@ -1102,72 +1159,47 @@ fn show(s: &mut State) {
             spans,
         ));
     }
-    rows.push(rule());
     let selected = list.get(at).map(|&o| &s.opts[o]);
-    let mut about = selected.map_or_else(Vec::new, |o| wrap(o.def.about, (COLUMNS - 2) as usize));
-    about.resize(ABOUT_ROWS, String::new());
-    for line in about.into_iter().take(ABOUT_ROWS) {
-        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
-    }
-    let (effect, effect_tone, state_line) = match selected {
+    let about = selected.map_or("", |o| o.def.about);
+    // One line: what just happened, what holds the option, how it stands, or else (on the
+    // first page) what limits the frame rate.
+    let (line, tone) = match selected {
+        _ if s.menu.note.is_some() => (s.menu.note.clone().unwrap_or_default(), Tone::Later),
+        Some(o) if s.manager.is_none() && o.def.target.in_block() => {
+            ("This game version has no hooks for it: nothing changes.".to_owned(), Tone::Fixed)
+        }
         Some(o) => match (&o.env, o.def.env) {
-            (Some((text, _)), Some(var)) => (
-                format!("Fixed by {var}={text} in the environment; the file's value is not used."),
-                Tone::Fixed,
-                if o.def.target == Target::UpscalerScale {
-                    super::ours_status(o.def)
-                } else {
-                    String::new()
-                },
-            ),
+            (Some((text, _)), Some(var)) => (format!("Set by {var}={text}. The file's value is not used."), Tone::Fixed),
             _ => {
                 let when = o.when(s.live);
-                let tone = if matches!(when, When::Now | When::Reset) {
-                    Tone::Now
+                let waits = matches!(when, When::Start(_));
+                if waits && o.wanted != o.running {
+                    (format!("Now still {}. {}", o.text(o.running), file::when(when)), Tone::Later)
+                } else if waits {
+                    (file::when(when), Tone::Dim)
                 } else {
-                    Tone::Later
-                };
-                let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
-                    format!("This run: {}.", o.text(o.running))
-                } else {
-                    super::ours_status(o.def)
-                };
-                (file::when(when), tone, running)
+                    (super::ours_status(o.def), Tone::Dim)
+                }
             }
         },
-        None => (String::new(), Tone::Dim, String::new()),
+        None => (String::new(), Tone::Dim),
     };
-    let mut effect = wrap(&effect, (COLUMNS - 2) as usize);
-    effect.resize(EFFECT_ROWS, String::new());
-    for line in effect.into_iter().take(EFFECT_ROWS) {
-        rows.push(row(Band::Plain, vec![span(1, line, effect_tone)]));
-    }
-    let line = s.menu.note.clone().unwrap_or(state_line);
-    rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
-    if s.menu.note.is_none() && s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
-        let last = rows.len() - 1;
-        rows[last] = row(
-            Band::Plain,
-            vec![span(
-                1,
-                "No hooks for this build: the title's settings are not changed.",
-                Tone::Fixed,
-            )],
-        );
-    }
-    rows.push(rule());
-    let hints = if s.menu.edit.is_some() && selected.is_some_and(|o| o.def.target == Target::FirstPersonFov) {
-        "Left/Right adjust   Down reset   A/Enter save   B/Esc cancel"
-    } else if s.menu.edit.is_some() {
-        "Left/Right choose   A/Enter set   B/Esc cancel"
+    let status = if !line.is_empty() {
+        row(Band::Plain, vec![span(0, line, tone)])
+    } else if page == PICTURE_PAGE {
+        limiter_row()
     } else {
-        "Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide"
+        row(Band::Plain, Vec::new())
     };
-    rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
-    overlay::show(Panel {
-        columns: COLUMNS,
-        rows,
-    });
+    let hints = if s.menu.edit.is_some() && selected.is_some_and(|o| o.def.target == Target::FirstPersonFov) {
+        "Left/Right  adjust      Down  reset      A or Enter  save      B or Esc  cancel"
+    } else if s.menu.edit.is_some() {
+        CHOOSE_HINTS
+    } else {
+        HINTS
+    };
+    foot(&mut rows, about, status, hints);
+    overlay::show(Panel { columns: COLUMNS, rows });
 }
 
 #[cfg(test)]
@@ -1239,7 +1271,7 @@ mod tests {
 
     #[test]
     fn title_tabs_fit_with_room_between_spans_on_every_page() {
-        let names = ["Picture", "HDR & FX", "Untested", "Controls"];
+        let names = PAGE_NAMES;
         for page in 0..names.len() {
             let title = title_bar(page);
             assert_eq!(title.spans.len(), names.len() + 1);
@@ -1252,19 +1284,14 @@ mod tests {
             }
             for (i, name) in names.iter().enumerate() {
                 let tab = &title.spans[i + 1];
-                if i == page {
-                    assert_eq!(tab.text, format!("[{name}]"));
-                    assert_eq!(tab.tone, Tone::Value);
-                } else {
-                    assert_eq!(tab.text.trim(), *name);
-                    assert_eq!(tab.tone, Tone::Dim);
-                }
+                assert_eq!(tab.text, *name);
+                assert_eq!(tab.tone, if i == page { Tone::Value } else { Tone::Dim });
             }
         }
     }
 
     #[test]
-    fn page_keys_and_arrows_wrap_and_preserve_scroll_positions() {
+    fn page_keys_wrap_and_preserve_scroll_positions() {
         let mut s = menu_with_options();
         assert_eq!(s.menu.page, 0);
         for page in 0..4 {
@@ -1278,8 +1305,7 @@ mod tests {
         let positions = (s.menu.cursor, s.menu.top);
         for (action, order) in [
             (PREV_PAGE, [3, 2, 1, 0]),
-            (RIGHT, [1, 2, 3, 0]),
-            (LEFT, [3, 2, 1, 0]),
+            (NEXT_PAGE, [1, 2, 3, 0]),
         ] {
             for page in order {
                 act_on(&mut s, action);
@@ -1784,11 +1810,63 @@ mod tests {
     }
 
     #[test]
+    fn left_and_right_step_from_the_value_there_is_and_stop_at_the_ends() {
+        let mut s = menu_with_options();
+        let at = |s: &State, key: &str| s.opts.iter().position(|o| o.def.key == key).unwrap();
+        let text = |s: &State, o: usize, i: Option<usize>| i.map(|i| s.opts[o].def.choices[i].text);
+        // From the layer's default, not from the first choice.
+        let o = at(&s, "draw_scale");
+        assert_eq!(text(&s, o, neighbour(&s.opts[o], false)), Some("90%"));
+        s.opts[o].wanted = Some(0);
+        assert_eq!(neighbour(&s.opts[o], false), None);
+        assert_eq!(neighbour(&s.opts[o], true), Some(1));
+        s.opts[o].wanted = Some(s.opts[o].def.choices.len() - 1);
+        assert_eq!(neighbour(&s.opts[o], true), None);
+        // From the title's own value, once it is known.
+        let o = at(&s, "global_illumination_quality");
+        assert_eq!(text(&s, o, neighbour(&s.opts[o], true)), Some("low"));
+        assert_eq!(neighbour(&s.opts[o], false), None);
+        s.opts[o].title = Some(1.0);
+        assert_eq!(text(&s, o, neighbour(&s.opts[o], true)), Some("high"));
+        assert_eq!(text(&s, o, neighbour(&s.opts[o], false)), Some("low"));
+        // What is not taken at once is only shown: nothing is written before A or Enter.
+        s.live = true;
+        step_setting(&mut s, o, RIGHT);
+        assert_eq!((s.menu.edit, s.opts[o].wanted), (Some(3), None));
+    }
+
+    #[test]
+    fn rows_that_do_nothing_on_this_pc_are_left_out() {
+        for key in ["reflex", "frame_warp", "ray_reconstruction", "upscaler_sharpener"] {
+            assert!(idle_here(key, false, true) && !idle_here(key, true, false), "{key}");
+        }
+        assert!(idle_here("hdr_black_level", true, false) && !idle_here("hdr_black_level", false, true));
+        for key in ["hdr", "upscaler", "frame_generation", "upscaler_sharpening"] {
+            assert!(!idle_here(key, false, false), "{key}");
+        }
+    }
+
+    #[test]
+    fn the_scroll_mark_covers_the_rows_in_view() {
+        assert!((0..VISIBLE).all(|slot| scroll_mark(slot, 0, VISIBLE).is_none()));
+        for len in [VISIBLE + 1, 40, 83] {
+            for top in 0..=len - VISIBLE {
+                let thumb: Vec<_> = (0..VISIBLE)
+                    .filter(|&i| scroll_mark(i, top, len).unwrap().text.starts_with(THUMB))
+                    .collect();
+                assert!(!thumb.is_empty());
+                assert_eq!(thumb[0] == 0, top * VISIBLE < len);
+                assert_eq!(*thumb.last().unwrap() == VISIBLE - 1, (top + VISIBLE) * VISIBLE > len * (VISIBLE - 1));
+            }
+        }
+    }
+
+    #[test]
     fn the_limiter_row_fits_and_follows_the_advisor() {
         let r = limiter_row();
         assert_eq!(r.band, Band::Plain);
-        assert_eq!(r.spans[0].text, "Limiter:");
-        assert!(1 + r.spans[0].text.len() < usize::from(LIMITER_AT));
+        assert_eq!(r.spans[0].text, "Limit now");
+        assert!(r.spans[0].text.len() < usize::from(LIMITER_AT));
         assert_eq!(r.spans[1].column, LIMITER_AT);
         // Every summary the advisor makes fits the menu's width.
         assert!(usize::from(LIMITER_AT) + advisor::SUMMARY_MOST <= usize::from(COLUMNS));

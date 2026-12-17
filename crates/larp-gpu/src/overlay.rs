@@ -19,6 +19,9 @@
 pub mod advisor;
 mod font;
 pub mod perf;
+mod sans;
+
+pub use sans::{THUMB, TRACK};
 
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -217,8 +220,8 @@ pub(crate) fn shown() -> bool {
 const CELL_W: u32 = 12;
 const GLYPH_H: u32 = 18;
 /// Rows' heights before scaling, and the panel's margin.
-const ROW_H: u32 = 26;
-const TITLE_H: u32 = 34;
+const ROW_H: u32 = 30;
+const TITLE_H: u32 = 56;
 const RULE_H: u32 = 12;
 const MARGIN: u32 = 20;
 
@@ -234,17 +237,24 @@ struct Look {
     row: u32,
     /// A line around the panel.
     border: bool,
+    /// Smooth letters of their own widths ([`sans`]), not the grid's.
+    sans: bool,
 }
 
 impl Look {
     /// The settings menu's, at a whole scale.
     fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
+        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true, sans: true }
     }
 
     /// The corner and top banner panels: closer set, with a crisp launcher card border.
     fn corner(scale: f32) -> Look {
-        Look { scale, margin: 12, row: 22, border: true }
+        Look { scale, margin: 12, row: 22, border: true, sans: false }
+    }
+
+    /// The shader progress at the top.
+    fn banner(scale: f32) -> Look {
+        Look { scale, margin: 20, row: 28, border: true, sans: true }
     }
 
     /// A length before scaling, in the picture's pixels.
@@ -255,8 +265,8 @@ impl Look {
 
 /// Theme palette for all in-game overlays (F9 performance HUD, F10 settings
 /// menu, and pipeline compilation banner). Mirrors the VODKA launcher's CSS
-/// design tokens (`launcher/src/theme.css`), defaulting to **Ember** (dark
-/// volcanic charcoal & orange) and overridable via `LARP_OVERLAY_THEME`.
+/// design tokens (`launcher/src/theme.css`), defaulting to **Vannum**
+/// (night violet) and overridable via `LARP_OVERLAY_THEME`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OverlayPalette {
     bg: [u8; 3],
@@ -272,6 +282,10 @@ struct OverlayPalette {
     ok: [u8; 3],
     warn: [u8; 3],
     danger: [u8; 3],
+    /// Where a filled bar begins; it ends in the accent.
+    dusk: [u8; 3],
+    /// A value in a list or a panel.
+    value: [u8; 3],
 }
 
 fn blend(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
@@ -301,10 +315,12 @@ impl OverlayPalette {
         fg: [0xf4, 0xf1, 0xfb],
         fg_muted: [0xa9, 0xa3, 0xc4],
         fg_subtle: [0x74, 0x6e, 0x94],
-        accent: [0xff, 0x83, 0x63],
+        accent: [0x9a, 0x6c, 0xff],
         ok: [0x5f, 0xd6, 0xa4],
         warn: [0xff, 0xc4, 0x6b],
         danger: [0xff, 0x7d, 0x8d],
+        dusk: [0xff, 0x7a, 0x59],
+        value: [0xcb, 0xbd, 0xff],
     };
 
     const EMBER: Self = Self {
@@ -321,6 +337,8 @@ impl OverlayPalette {
         ok: [0x4a, 0xde, 0x80],
         warn: [0xfb, 0xbf, 0x24],
         danger: [0xf8, 0x71, 0x71],
+        dusk: [0xf9, 0x73, 0x16],
+        value: [0xf9, 0x73, 0x16],
     };
 
     const OBSIDIAN: Self = Self {
@@ -337,6 +355,8 @@ impl OverlayPalette {
         ok: [0x7f, 0xa6, 0x8a],
         warn: [0xbf, 0xa0, 0x6c],
         danger: [0xbf, 0x75, 0x75],
+        dusk: [0xf5, 0xf5, 0xf5],
+        value: [0xf5, 0xf5, 0xf5],
     };
 
     const PAPER: Self = Self {
@@ -353,6 +373,8 @@ impl OverlayPalette {
         ok: [0x3f, 0x6b, 0x4b],
         warn: [0x8f, 0x6c, 0x2e],
         danger: [0x94, 0x3d, 0x3d],
+        dusk: [0x14, 0x14, 0x13],
+        value: [0x14, 0x14, 0x13],
     };
 
     const ZINC: Self = Self {
@@ -369,6 +391,8 @@ impl OverlayPalette {
         ok: [0x7e, 0xa6, 0x8d],
         warn: [0xc2, 0xa4, 0x6e],
         danger: [0xc2, 0x78, 0x7c],
+        dusk: [0xf4, 0xf4, 0xf6],
+        value: [0xf4, 0xf4, 0xf6],
     };
 
     const CHALK: Self = Self {
@@ -385,6 +409,8 @@ impl OverlayPalette {
         ok: [0x38, 0x61, 0x44],
         warn: [0x87, 0x64, 0x28],
         danger: [0x8c, 0x38, 0x38],
+        dusk: [0x1a, 0x1a, 0x1a],
+        value: [0x1a, 0x1a, 0x1a],
     };
 
     const INK: Self = Self {
@@ -401,6 +427,8 @@ impl OverlayPalette {
         ok: [0xff, 0xff, 0xff],
         warn: [0xb8, 0xb8, 0xb8],
         danger: [0xff, 0xff, 0xff],
+        dusk: [0xff, 0xff, 0xff],
+        value: [0xff, 0xff, 0xff],
     };
 
     fn from_preset(name: &str) -> Option<Self> {
@@ -417,7 +445,7 @@ impl OverlayPalette {
     }
 
     fn parse(spec: &str) -> Self {
-        let mut p = Self::EMBER;
+        let mut p = Self::VANNUM;
         for part in spec.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             if let Some((key, val)) = part.split_once('=') {
                 if key.eq_ignore_ascii_case("preset") {
@@ -437,7 +465,8 @@ impl OverlayPalette {
                     "fg" => p.fg = rgb,
                     "fg-muted" => p.fg_muted = rgb,
                     "fg-subtle" => p.fg_subtle = rgb,
-                    "accent" => p.accent = rgb,
+                    // An accent of one's own is the one colour there is.
+                    "accent" => (p.accent, p.dusk, p.value) = (rgb, rgb, rgb),
                     "ok" => p.ok = rgb,
                     "warn" => p.warn = rgb,
                     "danger" => p.danger = rgb,
@@ -466,7 +495,7 @@ fn palette() -> &'static OverlayPalette {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(|s| OverlayPalette::parse(&s))
-            .unwrap_or(OverlayPalette::EMBER)
+            .unwrap_or(OverlayPalette::VANNUM)
     })
 }
 
@@ -504,7 +533,7 @@ fn tone(t: Tone) -> [u8; 3] {
         Tone::Heading => p.fg,
         Tone::Text => p.text(),
         Tone::Dim => p.fg_muted,
-        Tone::Value => p.accent,
+        Tone::Value => p.value,
         Tone::Fixed => p.warn,
         Tone::Now => p.ok,
         Tone::Later => p.warn,
@@ -591,6 +620,9 @@ pub(crate) struct Picture {
 /// text keeps its shape at a scale that is not whole; at a whole scale
 /// every pixel is covered wholly or not at all.
 fn raster(panel: &Panel, look: Look) -> Picture {
+    if look.sans {
+        return sans::raster(panel, look);
+    }
     let p = palette();
     let (w, h) = size(panel, &look);
     let px = |v: u32| look.px(v);
@@ -1188,7 +1220,13 @@ mod copy {
                 let s = scale(&d.source, output.width, output.height);
                 (s > 0).then(|| Look::menu(s))
             }
-            Place::Corner | Place::Top => corner_look(&d.source, output),
+            Place::Corner => corner_look(&d.source, output),
+            // Its letters are read from a chair, so they are as large as the menu's.
+            Place::Top => corner_look(&d.source, output).map(|look| {
+                let banner = Look::banner(look.scale * 4.0 / 3.0);
+                let (w, h) = size(&d.source, &banner);
+                if banner.px(w) <= output.width && banner.px(h) <= output.height { banner } else { look }
+            }),
             Place::Alert => {
                 let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, output.height));
                 fit_alert(&d.source, output, room, dpi, client_height)
@@ -1554,7 +1592,7 @@ mod theme_tests {
         assert_eq!(OverlayPalette::parse("ember"), OverlayPalette::EMBER);
         assert_eq!(OverlayPalette::parse("paper"), OverlayPalette::PAPER);
         assert_eq!(OverlayPalette::parse("ink"), OverlayPalette::INK);
-        assert_eq!(OverlayPalette::parse("unknown"), OverlayPalette::EMBER);
+        assert_eq!(OverlayPalette::parse("unknown"), OverlayPalette::VANNUM);
 
         let custom = OverlayPalette::parse("obsidian;accent=#ff5500;bg=#101010;ok=#00ff88");
         assert_eq!(custom.bg, [0x10, 0x10, 0x10]);
