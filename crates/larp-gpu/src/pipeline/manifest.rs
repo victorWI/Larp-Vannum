@@ -238,6 +238,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_ALIAS_TILED",
     "LARP_ALIAS_SHARE",
     "LARP_ALIAS_KEEP_HEAP",
+    "LARP_ALIAS_OVERLAP_LIMIT",
+    "LARP_VANNUM", "LARP_VANNUM_STREAM_BUDGET",
     "LARP_ALIAS_OWN",
     "LARP_ALIAS_WHOLE",
     "LARP_ALIAS_SHARE_MIN",
@@ -975,6 +977,14 @@ mod tests {
     }
 
     #[test]
+    fn no_switch_of_the_vannum_page_rebuilds_pipelines() {
+        for switch in crate::vannum::SWITCHES {
+            let env = blob_env([(OsString::from(switch.key), OsString::from("1"))].into_iter());
+            assert!(env.is_empty(), "{}", switch.key);
+        }
+    }
+
+    #[test]
     fn view_stripes_only_changes_runtime_locking() {
         let base = parts();
         let with = |key: &str, value: &str| {
@@ -1014,7 +1024,7 @@ mod tests {
             "LARP_CUT_PSO_PRELOAD", "LARP_WARM_SIBLINGS",
             "LARP_DATA_DIR", "LARP_TILES_AFTER_COPIES", "LARP_COMPILER_GUARD", "LARP_AMD_FAST_FP",
             "LARP_SHADOW_SLABS", "LARP_COPY_SLAB", "LARP_DEFER_LISTS", "LARP_ALLOCATOR_RESETS",
-            "LARP_DLSS_BIAS_MASK", "LARP_ALIAS_SHARE", "LARP_ALIAS_KEEP_HEAP", "LARP_ALIAS_OWN", "LARP_ALIAS_WHOLE", "LARP_ALIAS_SHARE_MIN",
+            "LARP_DLSS_BIAS_MASK", "LARP_ALIAS_SHARE", "LARP_ALIAS_KEEP_HEAP", "LARP_ALIAS_OVERLAP_LIMIT", "LARP_VANNUM", "LARP_ALIAS_OWN", "LARP_ALIAS_WHOLE", "LARP_ALIAS_SHARE_MIN",
             "LARP_THIN_STREAM_YIELD", "LARP_THIN_THREADS", "LARP_THIN_EARLY_PRIORITY", "LARP_THIN_LARGEST_FIRST", "LARP_THIN_TRACE_MS",
             "LARP_DRIVER_CACHE_TRIM", "LARP_KEEP_MIN_FREE_MB", "LARP_INFLATE_CACHE_MB", "LARP_INFLATE_STATS", "LARP_ARENA_KEEP",
             "LARP_CAPTURE", "LARP_CAPTURE_FULLRES", "LARP_CAPTURE_WORLD", "LARP_CAPTURE_WORLD_EVERY",

@@ -53,9 +53,16 @@ fn switches() -> bool {
     on() && !TRYING.load(Relaxed)
 }
 
+/// Off while the player has switched the direct writes off in F10 (`crate::vannum`).
+static HEAP_DIRECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub(crate) fn set_heap_direct(on: bool) {
+    HEAP_DIRECT.store(on, Relaxed);
+}
+
 /// `LARP_HEAP_DIRECT` as it is, or as this turn has it.
 pub(crate) fn heap_direct() -> bool {
-    !switches() || state(TURN.load(Relaxed)).0
+    if switches() { state(TURN.load(Relaxed)).0 } else { HEAP_DIRECT.load(Relaxed) }
 }
 
 /// `LARP_RT_SPREAD_UPDATES` as `set`, or as this turn has it.

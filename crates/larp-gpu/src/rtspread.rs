@@ -50,7 +50,17 @@ fn asked(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
 }
 
+/// What the player picked in F10 (`crate::vannum`): 0 nothing, 1 off, 2 on.
+static PICKED: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn set(on: bool) {
+    PICKED.store(1 + u64::from(on), Relaxed);
+}
+
 fn on() -> bool {
+    if let picked @ 1.. = PICKED.load(Relaxed) {
+        return picked == 2;
+    }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = asked(std::env::var("LARP_RT_SPREAD_UPDATES").ok().as_deref());

@@ -115,6 +115,7 @@ mod renderopt;
 mod rt;
 mod rtspread;
 pub mod abtest;
+pub mod vannum;
 mod sampler;
 pub mod shader_cache;
 pub mod shader_replace;

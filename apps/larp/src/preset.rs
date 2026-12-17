@@ -11,8 +11,11 @@
 //! LARP_ALIAS_TILED = 1
 //! ```
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+
+use larp_gpu::vannum;
 
 /// What the file asks for that is an option of `run`, not a variable.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -61,6 +64,27 @@ impl Preset {
             }
         }
         preset
+    }
+
+    /// The player's picks of F10 > Vannum (`larp_gpu::vannum`), which win over the file; with
+    /// its first switch off nothing of the file applies and the program runs as VODKA does.
+    fn choices(&mut self, picks: &BTreeMap<String, String>) {
+        if picks.get(vannum::MASTER).is_some_and(|v| v == "0") {
+            *self = Self { refused: std::mem::take(&mut self.refused), ..Self::default() };
+            self.vars.push((vannum::MASTER.to_owned(), "0".to_owned()));
+            return;
+        }
+        for (key, value) in picks {
+            if key == vannum::STREAM_BUDGET {
+                self.stream_budget = value.parse().ok();
+            } else {
+                self.vars.retain(|(k, _)| k != key);
+                self.vars.push((key.clone(), value.clone()));
+            }
+        }
+        if let Some(mb) = self.stream_budget {
+            self.vars.push((vannum::STREAM_BUDGET_IS.to_owned(), mb.to_string()));
+        }
     }
 
     /// The runtime folders beside the executable, for a launcher that does not
@@ -146,6 +170,7 @@ pub(crate) fn apply() -> Preset {
     let Some(dir) = exe_dir() else { return Preset::default() };
     let text = std::fs::read_to_string(dir.join(FILE)).unwrap_or_default();
     let mut preset = Preset::parse(&text);
+    preset.choices(&vannum::read(&dir));
     preset.runtime_folders(&dir);
     if std::env::args_os().nth(1).is_some_and(|command| command == "run") {
         let measuring = dir.join(MEASURE).is_file();
@@ -202,6 +227,22 @@ mod tests {
         assert!(!log.exists());
         assert_eq!(std::fs::read_to_string(dir.join("logs/vannum-measure-previous.log")).unwrap(), "first");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_players_picks_win_over_the_file_and_the_first_switch_turns_all_of_it_off() {
+        let file = "card_budget = 7200\nstream_budget = 2459\nLARP_HEAP_DIRECT = 1\nLARP_INFLATE_CACHE_MB = 1024";
+        let var = |p: &Preset, key: &str| p.vars.iter().filter(|(k, _)| k == key).map(|(_, v)| v.clone()).collect::<Vec<_>>();
+        let mut p = Preset::parse(file);
+        p.choices(&vannum::parse("LARP_HEAP_DIRECT = 0\nstream_budget = 2800"));
+        assert_eq!((p.card_budget, p.stream_budget), (Some(7200), Some(2800)));
+        assert_eq!(var(&p, "LARP_HEAP_DIRECT"), ["0"]);
+        assert_eq!(var(&p, "LARP_INFLATE_CACHE_MB"), ["1024"]);
+        assert_eq!(var(&p, vannum::STREAM_BUDGET_IS), ["2800"]);
+        let mut p = Preset::parse(file);
+        p.choices(&vannum::parse("LARP_VANNUM = 0\nLARP_HEAP_DIRECT = 1"));
+        assert_eq!((p.card_budget, p.stream_budget), (None, None));
+        assert_eq!(p.vars, [("LARP_VANNUM".to_owned(), "0".to_owned())]);
     }
 
     #[test]

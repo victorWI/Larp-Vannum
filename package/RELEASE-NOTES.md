@@ -1,6 +1,8 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
-- **New in 0.5.4 beta**, for dips in busy and brightly lit places. Both come from comparing with LarpCity 1.3.1 on the same PC:
+- **New in 0.5.4 beta**: F10 has a page **Vannum** with every change of ours as a switch. Some work while you play, the rest after a restart, and the menu says which. An update keeps your choices. "All Vannum changes: off" runs plain VODKA to compare.
+- The automatic draw distance is off now. In the city it stood at its lowest all the time and gained no speed.
+- Also new in 0.5.4 beta, for dips in busy and brightly lit places. Both come from comparing with LarpCity 1.3.1 on the same PC:
   - The picture's working buffers take far less video memory, packed as LarpCity does. Look at water edges: if you see red, blue or purple lines there, set `LARP_ALIAS_OVERLAP_LIMIT = 1` in `vannum.ini`.
   - Data the card still reads from normal RAM may use the freed space. On Windows 11 25H2 with Smart Access Memory part of it is written straight into video memory. How much this is worth is not measured yet: the log now lists what lies in normal RAM (`pc_pools`).
 - **Fixed in 0.5.3 beta**: the game could get about 2.5 times slower after a setting that freezes for a moment (render resolution, light and shadow quality), and stay slow until a restart. The picture's working memory was made a second time and no longer fitted on an 8 GB card. It now goes back into the memory it already had. Picture quality is the same.

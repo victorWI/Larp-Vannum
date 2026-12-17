@@ -20,6 +20,7 @@ B. WITH AMERICAS LAUNCHER
 KEYS
    F9   performance panel
    F10  settings
+   F10 > Vannum  every Vannum change as a switch, to try and compare
    F12  reload: empties cached textures and loads them again, without
         restarting the game. The picture is blurry for a moment and gets
         sharp again in steps over about a minute.

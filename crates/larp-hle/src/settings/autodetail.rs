@@ -7,8 +7,8 @@
 //! settings that it takes in the next frame ([`super::apply_draw_scale`]), and the setting
 //! made in the menu stays the most there is.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 /// The part of the draw distance setting at each step down.
@@ -114,23 +114,40 @@ pub(super) fn note_cap(fps: u32) {
     CAP.store(fps, Relaxed);
 }
 
+/// The frame rate aimed at (`None`: off), and the frames measured since it was set.
+#[derive(Default)]
+struct Run {
+    aim: Option<f64>,
+    asked: bool,
+    last: Option<(Instant, Controller)>,
+}
+static RUN: Mutex<Run> = Mutex::new(Run { aim: None, asked: false, last: None });
+
+/// The player's pick in F10 (`larp_gpu::vannum`), from now on: the draw distance goes back
+/// to the menu's own and is measured anew. Not in a measuring run, whose test its steps
+/// would hide.
+pub(super) fn set(value: &str) {
+    let mut run = RUN.lock().unwrap_or_else(|e| e.into_inner());
+    *run = Run { aim: aim_from(Some(value)).filter(|_| !larp_gpu::abtest::on()), asked: true, last: None };
+    if STEP.swap(0, Relaxed) != 0 {
+        DUE.store(true, Relaxed);
+    }
+}
+
 /// Once a frame of the title's: whether a new step waits to be given to the title.
 pub(super) fn frame() -> bool {
-    static AIM: OnceLock<Option<f64>> = OnceLock::new();
-    static STATE: Mutex<Option<(Instant, Controller)>> = Mutex::new(None);
-    let Some(aim) = *AIM.get_or_init(|| {
+    let mut guard = RUN.lock().unwrap_or_else(|e| e.into_inner());
+    let run = &mut *guard;
+    if !std::mem::replace(&mut run.asked, true) {
         // Its steps would hide what an A/B test measures.
-        let aim = aim_from(std::env::var("LARP_AUTO_DETAIL").ok().as_deref()).filter(|_| !larp_gpu::abtest::on());
-        if let Some(fps) = aim {
+        run.aim = aim_from(std::env::var("LARP_AUTO_DETAIL").ok().as_deref()).filter(|_| !larp_gpu::abtest::on());
+        if let Some(fps) = run.aim {
             tracing::info!(fps, "auto detail: the draw distance follows the frame rate (LARP_AUTO_DETAIL)");
         }
-        aim
-    }) else {
-        return false;
-    };
+    }
+    let Some(aim) = run.aim else { return DUE.load(Relaxed) };
     let now = Instant::now();
-    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let (before, controller) = guard.get_or_insert_with(|| (now, Controller::new(aim)));
+    let (before, controller) = run.last.get_or_insert_with(|| (now, Controller::new(aim)));
     let ms = now.saturating_duration_since(std::mem::replace(before, now)).as_secs_f64() * 1e3;
     if let Some(fps) = controller.frame(ms, Some(f64::from(CAP.load(Relaxed)))) {
         STEPPED.store(true, Relaxed);

@@ -10,6 +10,7 @@ mod fov;
 use std::time::{Duration, Instant};
 
 use larp_game::settings::{Page, Target, When};
+use larp_gpu::vannum;
 use larp_gpu::overlay::{self, Band, Panel, Row, Span, THUMB, TRACK, Tone, advisor};
 
 use crate::modules::gameinput::mnk;
@@ -62,8 +63,10 @@ const PICTURE_PAGE: usize = 0;
 const HDR_FX_PAGE: usize = 1;
 const UNTESTED_PAGE: usize = 2;
 const CONTROLS_PAGE: usize = 3;
-const PAGE_COUNT: usize = 4;
-const PAGE_NAMES: [&str; PAGE_COUNT] = ["Performance", "Picture", "Advanced", "Controls"];
+/// Larp-Vannum's own changes (`larp_gpu::vannum`), one step left of the first page.
+const VANNUM_PAGE: usize = 4;
+const PAGE_COUNT: usize = 5;
+const PAGE_NAMES: [&str; PAGE_COUNT] = ["Performance", "Picture", "Advanced", "Controls", "Vannum"];
 
 const AIM_SENS_STEPS: &[f32] = &[
     0.0004, 0.0006, 0.0008, 0.0010, 0.0012, 0.0015, 0.0018, 0.0022, 0.0026, 0.0030, 0.0040, 0.0050,
@@ -739,10 +742,103 @@ fn act_on_controls(s: &mut State, act: u32) {
     }
 }
 
+/// The switches and, last, the row that forgets the player's picks.
+const VANNUM_ROWS: usize = vannum::SWITCHES.len() + 1;
+
+/// Left and Right step through a switch's choices, A or Enter goes round them. Each pick is
+/// kept in its file at once; none makes the game stop.
+fn act_on_vannum(s: &mut State, act: u32) {
+    let at = s.menu.cursor[VANNUM_PAGE].min(VANNUM_ROWS - 1);
+    s.menu.note = None;
+    if act & UP != 0 {
+        s.menu.cursor[VANNUM_PAGE] = (at + VANNUM_ROWS - 1) % VANNUM_ROWS;
+    } else if act & DOWN != 0 {
+        s.menu.cursor[VANNUM_PAGE] = (at + 1) % VANNUM_ROWS;
+    } else if act & PREV_PAGE != 0 {
+        s.menu.page = VANNUM_PAGE - 1;
+    } else if act & NEXT_PAGE != 0 {
+        s.menu.page = (VANNUM_PAGE + 1) % PAGE_COUNT;
+    } else if act & BACK != 0 {
+        close(s);
+    } else if act & (LEFT | RIGHT | CONFIRM) != 0 {
+        let Some(switch) = vannum::SWITCHES.get(at) else {
+            if act & CONFIRM != 0 {
+                s.menu.note = Some(match vannum::forget() {
+                    Ok(()) => "Back to what Vannum recommends after a restart.".to_owned(),
+                    Err(e) => format!("Could not remove {} ({e}).", vannum::FILE),
+                });
+            }
+            return;
+        };
+        let now = vannum::standing(at).at;
+        let last = switch.choices.len() - 1;
+        let to = match now {
+            // A value of `vannum.ini` the menu has no word for.
+            None => 0,
+            Some(n) if act & CONFIRM != 0 => (n + 1) % (last + 1),
+            Some(n) if act & RIGHT != 0 => (n + 1).min(last),
+            Some(n) => n.saturating_sub(1),
+        };
+        if Some(to) == now {
+            return;
+        }
+        match vannum::pick(at, to) {
+            Ok(true) if switch.key == "LARP_AUTO_DETAIL" => super::autodetail::set(switch.choices[to].0),
+            Ok(_) => {}
+            Err(e) => s.menu.note = Some(format!("Could not save {} ({e}).", vannum::FILE)),
+        }
+    }
+}
+
+fn show_vannum(s: &State) {
+    let at = s.menu.cursor[VANNUM_PAGE].min(VANNUM_ROWS - 1);
+    let mut rows = vec![title_bar(VANNUM_PAGE), rule()];
+    let mut status = (String::new(), Tone::Dim);
+    for slot in 0..VISIBLE {
+        let selected = slot == at;
+        let tone = if selected { Tone::Heading } else { Tone::Text };
+        let spans = if let Some(switch) = vannum::SWITCHES.get(slot) {
+            let standing = vannum::standing(slot);
+            let mut spans = vec![
+                span(LABEL_AT, switch.label, tone),
+                span(VALUE_AT, standing.text, value_tone(standing.own)),
+            ];
+            if standing.still.is_some() {
+                spans.push(span(WHEN_AT, "after a restart", Tone::Later));
+            }
+            if selected {
+                status = match standing.still {
+                    Some(still) => (format!("Now still: {still}. Restart the game to use your choice."), Tone::Later),
+                    None if switch.live => ("Changes at once.".to_owned(), Tone::Dim),
+                    None => ("Changes after a restart of the game.".to_owned(), Tone::Dim),
+                };
+            }
+            spans
+        } else if slot == VANNUM_ROWS - 1 {
+            vec![span(LABEL_AT, "Back to recommended", tone)]
+        } else {
+            Vec::new()
+        };
+        rows.push(row(if selected { Band::Selected } else { Band::Plain }, spans));
+    }
+    if let Some(note) = &s.menu.note {
+        status = (note.clone(), Tone::Later);
+    }
+    let about = vannum::SWITCHES
+        .get(at)
+        .map_or("Forgets your choices on this page. Press A or Enter.", |switch| switch.about);
+    foot(&mut rows, about, row(Band::Plain, vec![span(0, status.0, status.1)]), HINTS);
+    overlay::show(Panel { columns: COLUMNS, rows });
+}
+
 fn act_on(s: &mut State, act: u32) {
     let page = s.menu.page;
     if page == CONTROLS_PAGE {
         act_on_controls(s, act);
+        return;
+    }
+    if page == VANNUM_PAGE {
+        act_on_vannum(s, act);
         return;
     }
     let list = on_page(s, page);
@@ -1115,6 +1211,10 @@ fn show(s: &mut State) {
         show_controls(s);
         return;
     }
+    if page == VANNUM_PAGE {
+        show_vannum(s);
+        return;
+    }
     let list = on_page(s, page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let top = s.menu.top[page];
@@ -1301,11 +1401,17 @@ mod tests {
             assert!(s.menu.top[page] > 0);
             act_on(&mut s, NEXT_PAGE);
         }
+        assert_eq!(s.menu.page, VANNUM_PAGE);
+        act_on(&mut s, UP);
+        assert_eq!(s.menu.cursor[VANNUM_PAGE], VANNUM_ROWS - 1);
+        assert!(VANNUM_ROWS <= VISIBLE, "the page does not scroll");
+        show_vannum(&s);
+        act_on(&mut s, NEXT_PAGE);
         assert_eq!(s.menu.page, 0);
         let positions = (s.menu.cursor, s.menu.top);
         for (action, order) in [
-            (PREV_PAGE, [3, 2, 1, 0]),
-            (NEXT_PAGE, [1, 2, 3, 0]),
+            (PREV_PAGE, [4, 3, 2, 1, 0]),
+            (NEXT_PAGE, [1, 2, 3, 4, 0]),
         ] {
             for page in order {
                 act_on(&mut s, action);
