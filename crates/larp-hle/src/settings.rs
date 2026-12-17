@@ -499,6 +499,51 @@ pub fn prepare_screen_effects(path: &Path) {
     }
 }
 
+/// Larp-Vannum: the defaults with the choices of `vannum-settings.ini`
+/// beside the executable put in, used only when there is no settings file.
+fn first_run_text(defaults: String) -> String {
+    let choices = std::env::current_exe()
+        .ok()
+        .and_then(|exe| std::fs::read_to_string(exe.with_file_name("vannum-settings.ini")).ok());
+    choices.map_or(defaults.clone(), |choices| with_choices(&defaults, &choices))
+}
+
+/// `defaults` with each `key = value` of `choices` in place of the key's
+/// `key = default` line. A key the defaults do not have is left out.
+fn with_choices(defaults: &str, choices: &str) -> String {
+    let choices: Vec<(&str, &str)> = choices
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with([';', '#', '[']))
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.trim(), value.trim()))
+        .collect();
+    let mut out = String::with_capacity(defaults.len());
+    for line in defaults.lines() {
+        let chosen = line
+            .strip_suffix(" = default")
+            .and_then(|key| choices.iter().find(|choice| choice.0 == key));
+        match chosen {
+            Some((key, value)) => out.push_str(&format!("{key} = {value}\n")),
+            None => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn first_run_choices_replace_only_default_lines_of_known_keys() {
+    let defaults = "; about = default\n[picture]\nupscaler = default\ntexture_detail = default\n";
+    let choices = "; ours\n[picture]\ntexture_detail = 2 levels down\nunknown = 1\n";
+    assert_eq!(
+        with_choices(defaults, choices),
+        "; about = default\n[picture]\nupscaler = default\ntexture_detail = 2 levels down\n"
+    );
+}
+
 /// Reads the settings file at `path`, writing it with its defaults first
 /// if there is none, and says in the log what it changes. Call before the
 /// title runs.
@@ -506,7 +551,7 @@ pub fn load(path: PathBuf) {
     let text = match read_settings(&path) {
         Ok(Some(text)) => text,
         Ok(None) => {
-            let text = file::default_text();
+            let text = first_run_text(file::default_text());
             match save(&path, None, &text) {
                 Ok(()) => println!(
                     "settings       {} written with its defaults",

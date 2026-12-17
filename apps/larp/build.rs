@@ -31,6 +31,11 @@ use std::time::SystemTime;
 mod shader_output;
 
 fn main() {
+    // Larp-Vannum's own version, beside the VODKA version it is built on.
+    let version = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../VANNUM_VERSION");
+    println!("cargo:rerun-if-changed={}", version.display());
+    let version = std::fs::read_to_string(version).expect("VANNUM_VERSION");
+    println!("cargo:rustc-env=VANNUM_VERSION={}", version.trim());
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build_support/shader_output.rs");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
