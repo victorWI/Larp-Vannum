@@ -28,6 +28,9 @@ Rename-Item -LiteralPath (Join-Path $stage 'vodka-launcher.exe') -NewName 'vannu
 # Americas Launcher looks for victory.exe when a custom runner uses a copy you already have.
 Copy-Item -LiteralPath (Join-Path $stage 'vodka.exe') -Destination (Join-Path $stage 'victory.exe')
 Copy-Item -Path (Join-Path $repo 'package\*') -Destination $stage -Exclude 'RELEASE-NOTES.md'
+# The launcher checks the shader files against this: we compile them ourselves, so VODKA's own digest never fits.
+$digest = & (Join-Path $PSScriptRoot 'shader-pack-digest.ps1') (Join-Path $stage 'shader-replace')
+Set-Content -LiteralPath (Join-Path $stage 'shader-pack.sha256') -Value $digest -Encoding ASCII
 # Portable: both programs keep saves, settings and cache here when these exist.
 Set-Content -LiteralPath (Join-Path $stage 'vodka-portable.txt') -Value 'Keeps the launcher settings in this folder.' -Encoding ASCII
 foreach ($folder in 'data', 'cache') {

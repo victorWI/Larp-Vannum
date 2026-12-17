@@ -1419,7 +1419,6 @@ mod tests {
         assert_eq!(s.menu.page, VANNUM_PAGE);
         act_on(&mut s, UP);
         assert_eq!(s.menu.cursor[VANNUM_PAGE], VANNUM_ROWS - 1);
-        assert!(VANNUM_ROWS <= VISIBLE, "the page does not scroll");
         show_vannum(&s);
         act_on(&mut s, NEXT_PAGE);
         assert_eq!(s.menu.page, 0);

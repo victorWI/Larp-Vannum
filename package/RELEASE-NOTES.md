@@ -3,6 +3,7 @@ Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and ke
 - **New in 0.5.7 beta**: fewer moments where the graphics card stands still. Its small updates came in by two ways, and nearly every part of a frame first waited 0.2 ms for the slower one, about eight times a frame.
   - F10 > Vannum > **Direct writes to the card** has a new setting, **finer**, and it is on. One small update no longer holds back all others near it. If something flickers, put it back to "on" and tell us.
   - **Whole buffers to the card** does the same for bigger buffers. It is off until a measuring run has shown what it is worth. A measuring run switches both on and off by itself every five seconds.
+  - The launcher no longer says "Shader replacements: fix needed". Nothing was broken: it compared our files with VODKA's own build of them.
   - **Light programs** has a third choice, **in between**, for places where "lighter" shows dark spots.
 - **New in 0.5.6 beta**: the dips in streets with many lamps are solved. Measured on the same spot, three times out of three: **35 fps in place of 23**. The programs of bounced light took 18 ms a frame and now take 1.
   - It is on by itself. F10 > Vannum > **Light programs** switches back to VODKA's, to compare the picture.

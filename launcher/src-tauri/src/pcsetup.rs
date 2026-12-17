@@ -34,6 +34,18 @@ pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 // changed replacements. Launcher-only builds never read Cargo's DXC outputs.
 const SHADER_PACK_SHA256: &str = "0fa6e8f72eff21e413135767c7817a0e5c7a4218c5299b8c17e45dd4eca0fbd5";
 
+/// Larp-Vannum compiles the pack itself, so its bytes are not VODKA's. `package-vannum.ps1`
+/// writes the digest of what it packs beside the folder; without one, VODKA's.
+const SHADER_PACK_FILE: &str = "shader-pack.sha256";
+
+fn pack_digest(dir: &Path) -> String {
+    let file = dir.parent().map(|root| root.join(SHADER_PACK_FILE));
+    file.and_then(|file| fs::read_to_string(file).ok())
+        .map(|text| text.trim().to_ascii_lowercase())
+        .filter(|text| text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap_or_else(|| SHADER_PACK_SHA256.to_owned())
+}
+
 fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
     shader_fingerprint_with(dir, names, |_| None)
 }
@@ -277,7 +289,7 @@ fn restore_promoted_sidecars_checked(
 }
 
 fn restore_promoted_sidecars(config: &Config, dir: &Path) -> SidecarRepair {
-    restore_promoted_sidecars_checked(dir, PROMOTED_SIDECARS, SHADER_PACK_SHA256, || SelectedRuntime::selected(config))
+    restore_promoted_sidecars_checked(dir, PROMOTED_SIDECARS, &pack_digest(dir), || SelectedRuntime::selected(config))
 }
 
 pub(crate) fn repair_bundled_promoted_sidecars(config: &Config, root: &Path) {
@@ -312,7 +324,7 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
         return check;
     }
     let issue = match bundled_fingerprint(&dir) {
-        Ok(hash) if hash == SHADER_PACK_SHA256 => {
+        Ok(hash) if hash == pack_digest(&dir) => {
             if let Some(retired) = SHIPPED_SHADERS.iter().find(|name| {
                 RELEASE_SHADERS.binary_search(name).is_err() && dir.join(name).is_file()
             }) {
@@ -1116,6 +1128,39 @@ mod shared_tests {
         assert!(check.detail.contains("Orphaned") && check.fix.is_none());
         config.paths.shader_replace = dir;
         assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Ok);
+    }
+
+    /// In the release workflow's "contract" run: the digest as `package-vannum.ps1` writes it.
+    #[test]
+    fn pack_digest_contract() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("shader-replace");
+        fs::create_dir_all(dir.join("nvidia-od")).unwrap();
+        for name in bundled_names() {
+            fs::write(dir.join(name), name).unwrap();
+        }
+        let ours = bundled_fingerprint(&dir).unwrap();
+        assert_eq!(pack_digest(&dir), SHADER_PACK_SHA256);
+        let config = Config::default();
+        assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Bad);
+        fs::write(temp.path().join(SHADER_PACK_FILE), format!("{}\r\n", ours.to_uppercase())).unwrap();
+        assert_eq!(pack_digest(&dir), ours);
+        assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Ok);
+        fs::write(dir.join(RELEASE_SHADERS[0]), "broken").unwrap();
+        assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Bad);
+        fs::write(temp.path().join(SHADER_PACK_FILE), "nonsense").unwrap();
+        assert_eq!(pack_digest(&dir), SHADER_PACK_SHA256);
+        #[cfg(windows)]
+        {
+            let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shader-pack-digest.ps1");
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(script)
+                .arg(&dir)
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), bundled_fingerprint(&dir).unwrap());
+        }
     }
 
     #[test]

@@ -50,7 +50,7 @@ jobs:
         run: |
           $root = (Get-ChildItem dist -Directory -Filter 'Larp-Vannum-*').FullName
           $need = 'vodka.exe', 'victory.exe', 'vannum-launcher.exe', 'vannum.ini', 'vannum-settings.ini',
-            'START-HERE.txt', 'MEASURE-ON.cmd', 'MEASURE-OFF.cmd', 'MEASURE-LARPCITY.cmd', 'COLLECT-LOGS.cmd', 'collect-logs.ps1', 'shader-names.tsv', 'vodka-portable.txt', 'LICENSE', 'data', 'cache', 'shader-replace', 'scripts'
+            'START-HERE.txt', 'MEASURE-ON.cmd', 'MEASURE-OFF.cmd', 'MEASURE-LARPCITY.cmd', 'COLLECT-LOGS.cmd', 'collect-logs.ps1', 'shader-names.tsv', 'shader-pack.sha256', 'vodka-portable.txt', 'LICENSE', 'data', 'cache', 'shader-replace', 'scripts'
           $missing = $need | Where-Object { -not (Test-Path (Join-Path $root $_)) }
           if ($missing) { throw "Missing from the package: $($missing -join ', ')" }
           if ((Get-FileHash "$root\vodka.exe").Hash -ne (Get-FileHash "$root\victory.exe").Hash) { throw 'victory.exe differs' }
@@ -68,6 +68,9 @@ jobs:
             if (-not $out.Contains((Join-Path $root $folder))) { throw "The $folder folder beside the program is not used" }
           }
           if (-not $out.Contains('card_budget=7200')) { throw 'vannum.ini was not read' }
+          $pack = (Get-Content "$root\shader-pack.sha256").Trim()
+          Write-Host "Shader pack: $pack"
+          if ($pack -notmatch '^[0-9a-f]{64}$') { throw 'No digest of the shader files' }
           Get-ChildItem $root | Format-Table Name, Length
           Write-Host "Shaders: $((Get-ChildItem "$root\shader-replace" -File).Count)"
       - name: Check the installer
