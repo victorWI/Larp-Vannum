@@ -652,6 +652,14 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         .map(|(pool, bytes)| format!("{pool:?} {}", mb(*bytes)))
         .collect::<Vec<_>>()
         .join(", ");
+    // The same for what the layer put in the PC's memory: what the card reads there, it reads
+    // over the bus.
+    let pc_pools = a
+        .largest(crate::hostmem::Place::Pc)
+        .iter()
+        .map(|(pool, bytes)| format!("{pool:?} {}", mb(*bytes)))
+        .collect::<Vec<_>>()
+        .join(", ");
     let free = mb(a.free[crate::hostmem::Place::Card as usize]);
     let (slab_live, slab_kept) = crate::ownedslab::stats();
     let rt = crate::rt::memory();
@@ -661,6 +669,7 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
     let [ram_mb, committed_mb, pc_ram_free_mb, pc_commit_free_mb] = [None::<u64>; 4];
     tracing::info!(
         pools = %pools,
+        pc_pools = %pc_pools,
         ram_mb,
         committed_mb,
         pc_ram_free_mb,
@@ -799,10 +808,29 @@ impl Look {
                 .map(|mib| mib.saturating_mul(1 << 20))
         });
         let upscaler = upscaler_on() || (*RESERVE != Some(0) && crate::xefg::presents());
-        let cap = copy_placement_cap(f.budget, upscaler, *RESERVE);
+        let cap = asked_copy_cap(copy_cap_asked(), f)
+            .unwrap_or_else(|| copy_placement_cap(f.budget, upscaler, *RESERVE));
         let slabs = crate::ownedslab::reserved().saturating_sub(self.slabs);
         cap.saturating_sub(f.used).saturating_sub(self.placed).saturating_sub(slabs)
     }
+}
+
+/// Larp-Vannum: `LARP_COPY_CAP_MB`, the card memory in use up to which a copy of title memory
+/// still goes to the card. [`copy_placement_cap`] stops at 5.2 GB on an 8 GB card, which a
+/// drive through the city is always above: a buffer mirrored there lay in the PC's memory and
+/// the card read it over the bus. `None`: not asked, or `0`.
+fn copy_cap_asked() -> Option<u64> {
+    static ASKED: std::sync::LazyLock<Option<u64>> = std::sync::LazyLock::new(|| {
+        let mib = std::env::var("LARP_COPY_CAP_MB").ok()?.trim().parse::<u64>().ok().filter(|&mib| mib != 0)?;
+        tracing::info!(mib, "card memory: copies of title memory go to the card up to this much in use (LARP_COPY_CAP_MB)");
+        Some(mib.saturating_mul(1 << 20))
+    });
+    *ASKED
+}
+
+/// Never nearer to the target than 256 MB: past the target, textures are let go.
+fn asked_copy_cap(asked: Option<u64>, f: Figures) -> Option<u64> {
+    asked.map(|cap| cap.min(f.target().saturating_sub(256 << 20)))
 }
 
 /// Keep the placement reserve separate from texture pressure and compaction.
@@ -1141,6 +1169,16 @@ mod tests {
         assert!(l.demote_due(0, true));
         l.record(10, Some(Figures { budget: 0, ..f }));
         assert!(!l.demote_due(0, true));
+    }
+
+    #[test]
+    fn an_asked_copy_cap_stays_under_the_target() {
+        let f = Figures { budget: 7164 << 20, system: 7164 << 20, used: 0 };
+        assert_eq!(asked_copy_cap(None, f), None);
+        assert_eq!(asked_copy_cap(Some(6500 << 20), f), Some(6500 << 20));
+        assert_eq!(asked_copy_cap(Some(8000 << 20), f), Some(f.target() - (256 << 20)));
+        let small = Figures { budget: 6000 << 20, ..f };
+        assert_eq!(asked_copy_cap(Some(6500 << 20), small), Some(small.target() - (256 << 20)));
     }
 
     #[test]

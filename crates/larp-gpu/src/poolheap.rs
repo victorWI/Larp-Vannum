@@ -894,7 +894,9 @@ fn try_layout(
                 continue;
             }
             let (a, b) = (&ones[i], &ones[j]);
-            let conflict = if tiled {
+            // Without the overlap limit (Larp-Vannum's preset, as LarpCity packs), nothing else
+            // keeps HDR textures of two formats from overlapping in part: the tiles' rule does.
+            let conflict = if tiled || !limit_overlap {
                 incompatible_tiled_2d_pair((&a.desc, a.bytes), (&b.desc, b.bytes), || common_bytes(a, b))
             } else {
                 is_shoreline_float_pair(&a.desc, &b.desc)
