@@ -401,6 +401,83 @@ impl Pressure {
     }
 }
 
+/// How long one press of the reload key holds the layer at its strongest
+/// relief: long enough at 10 fps for the title to look at its textures
+/// again and for the heaps let go to be released behind the card's fences.
+const RELOAD_FOR: Duration = Duration::from_secs(8);
+/// The rest after a reload before the next one may begin, so a key held or
+/// pressed again and again cannot keep every texture coarse.
+const RELOAD_REST: Duration = Duration::from_secs(5);
+
+/// A press of the reload key not looked at yet.
+static RELOAD_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether a reload is on, read by the stores that hold caches.
+static RELOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static RELOAD: Mutex<Reload> = Mutex::new(Reload::Idle);
+
+/// The reload key was pressed: the layer lets go of what it can make again,
+/// from the next frame on ([`pressure_tick`]). The title is not restarted.
+pub fn ask_reload() {
+    RELOAD_ASKED.store(true, Relaxed);
+}
+
+/// Whether a reload is on: caches are dropped, and not filled again.
+pub(crate) fn reloading() -> bool {
+    RELOADING.load(Relaxed)
+}
+
+/// A reload of the streamed memory while the title runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reload {
+    Idle,
+    On(Instant),
+    Rest(Instant),
+}
+
+/// What changed in one step of [`Reload`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReloadTurn {
+    Began,
+    Ended,
+}
+
+impl Reload {
+    /// Steps by the time alone, so it takes as long at 10 fps as at 60.
+    fn step(&mut self, asked: bool, now: Instant) -> Option<ReloadTurn> {
+        match *self {
+            Self::On(since) if now.duration_since(since) >= RELOAD_FOR => {
+                *self = Self::Rest(now);
+                Some(ReloadTurn::Ended)
+            }
+            Self::On(_) => None,
+            Self::Rest(since) if now.duration_since(since) < RELOAD_REST => None,
+            Self::Idle | Self::Rest(_) if asked => {
+                *self = Self::On(now);
+                Some(ReloadTurn::Began)
+            }
+            Self::Idle | Self::Rest(_) => {
+                *self = Self::Idle;
+                None
+            }
+        }
+    }
+}
+
+/// Steps the reload for this frame, and says what it found and left.
+fn reload_tick(card: Option<Figures>) -> Option<ReloadTurn> {
+    let asked = RELOAD_ASKED.swap(false, Relaxed);
+    let turn = RELOAD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).step(asked, Instant::now())?;
+    RELOADING.store(turn == ReloadTurn::Began, Relaxed);
+    tracing::info!(
+        ?turn,
+        card_mb = card.map(|f| f.used >> 20),
+        budget_mb = card.map(|f| f.budget >> 20),
+        kept_mb = crate::mips::kept_bytes() >> 20,
+        "reload key: streamed textures and caches let go and streamed again"
+    );
+    Some(turn)
+}
+
 /// [`Pressure::level`], read at every band.
 static PRESSURE_LEVEL: AtomicU64 = AtomicU64::new(0);
 /// The frame the pressure was last stepped in.
@@ -477,12 +554,20 @@ pub(crate) fn pressure_tick(frame: u64) {
     let Ok(mut g) = PRESSURE.try_lock() else { return };
     let Some((budget_total, space_total, used, budget)) = crate::pager::pressure_sample() else { return };
     let (p, seen, window) = &mut *g;
+    // Straight to the strongest level, not a level every few frames: the
+    // player asked because the frames are slow already. It comes down by
+    // the pressure's own steps afterwards, so the textures do not all
+    // return in one frame.
+    if reload_tick(card) == Some(ReloadTurn::Began) {
+        *p = Pressure { level: MOST_PRESSURE, ..Pressure::NEW };
+        PRESSURE_LEVEL.store(u64::from(MOST_PRESSURE), Relaxed);
+    }
     let delta = seen.sample(budget_total, space_total);
     let refused = delta.budget.saturating_add(delta.space);
     // Without a usable budget, keep the pool size and count real refusals.
     let next_budget = pressure_figures(card)
         .and_then(|f| crate::pager::elastic_tick(f.used, texture_heap_room(), f.target(), delta.budget));
-    let card_floor = card.as_ref().map_or(0, Figures::pressure_floor);
+    let card_floor = if reloading() { MOST_PRESSURE } else { card.as_ref().map_or(0, Figures::pressure_floor) };
     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
     let shortage = shortage(refused, delta.space, budget, next_budget);
     if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor }) {
@@ -905,6 +990,25 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reload_runs_its_time_once_and_rests_before_the_next() {
+        use super::{RELOAD_FOR, RELOAD_REST, Reload, ReloadTurn};
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let mut r = Reload::Idle;
+        assert_eq!(r.step(false, start), None);
+        assert_eq!(r.step(true, start), Some(ReloadTurn::Began));
+        // A second press while it runs neither restarts nor lengthens it.
+        assert_eq!(r.step(true, start + ms(100)), None);
+        assert_eq!(r.step(false, start + RELOAD_FOR - ms(1)), None);
+        let ended = start + RELOAD_FOR;
+        assert_eq!(r.step(false, ended), Some(ReloadTurn::Ended));
+        // Refused during the rest, taken after it.
+        assert_eq!(r.step(true, ended + RELOAD_REST - ms(1)), None);
+        assert_eq!(r.step(true, ended + RELOAD_REST), Some(ReloadTurn::Began));
+    }
+
     use super::*;
 
     const GIB: u64 = 1 << 30;

@@ -4681,10 +4681,11 @@ fn trim_idle_bind_spares() {
         return;
     }
     let figures = crate::cardmem::figures();
-    let over = figures.is_some_and(|f| f.budget != 0 && f.used > f.target());
+    let reload = crate::cardmem::reloading();
+    let over = reload || figures.is_some_and(|f| f.budget != 0 && f.used > f.target());
     let pressure = if !PRESSURE.swap(over, Ordering::Relaxed) || !over {
         TrimPressure::Calm
-    } else if figures.is_some_and(|f| f.over_budget()) {
+    } else if reload || figures.is_some_and(|f| f.over_budget()) {
         TrimPressure::OverBudget
     } else {
         TrimPressure::Target

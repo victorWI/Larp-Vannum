@@ -393,6 +393,20 @@ fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     keys
 }
 
+/// The reload key, F12 (`larp_gpu::cardmem::ask_reload`): lets go of the
+/// streamed textures and caches and streams them again, for when the card's
+/// memory has filled, without leaving the title. The title is not given it.
+fn reload_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+    const F12: u8 = 0x7B;
+    static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let held = keys.iter().any(|k| k.virtual_key == F12);
+    if HELD.swap(held, Ordering::Relaxed) != held && held {
+        larp_gpu::cardmem::ask_reload();
+    }
+    keys.retain(|k| k.virtual_key != F12);
+    keys
+}
+
 /// The performance advisor's key (`larp_gpu::overlay::advisor::hotkey`):
 /// a press dismisses the alert shown for the rest of the session, or with
 /// `perf_alerts = always` hides and shows the limiter bar. F11, because F8
@@ -411,7 +425,7 @@ fn hotkeys_and_menu(
     back: crate::settings::BackPads,
     chord: bool,
 ) -> (Option<PadState>, Vec<KeyState>) {
-    let (pad, keys) = menu_input(pad, perf_key(keys), back, chord);
+    let (pad, keys) = menu_input(pad, reload_key(perf_key(keys)), back, chord);
     (pad, alert_key(keys))
 }
 

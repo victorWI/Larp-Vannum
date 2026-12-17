@@ -2648,7 +2648,8 @@ impl Store {
             self.trim_to_limit(frame);
             return;
         };
-        self.limit = kept_limit(f.target(), kept_cap());
+        // The reload key empties the store and keeps nothing while it is on.
+        self.limit = if crate::cardmem::reloading() { 0 } else { kept_limit(f.target(), kept_cap()) };
         self.trim_to_limit(frame);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
@@ -2921,7 +2922,8 @@ fn sparse_heaps() -> Option<SparseHeaps> {
         CompactionMode::Always => true,
     };
     let figures = crate::cardmem::figures().map(|f| (f, crate::cardmem::compaction_threshold(f)));
-    let card_over = compaction_pressure(figures, always)?;
+    let reload = crate::cardmem::reloading();
+    let card_over = compaction_pressure(figures, always).map(|over| over || reload).or(reload.then_some(true))?;
     let (ids, free) = crate::texheap::sparse(SPARSE_MILLI, COMPACT_HEAPS)?;
     if ids.is_empty() || free == 0 {
         return None;
@@ -2937,7 +2939,7 @@ fn sparse_heaps() -> Option<SparseHeaps> {
     let pressure = Pressure {
         level: crate::cardmem::pressure_level(),
         over_target: card_over,
-        at_budget: figures.is_some_and(|(f, _)| f.budget != 0 && f.used >= f.budget),
+        at_budget: reload || figures.is_some_and(|(f, _)| f.budget != 0 && f.used >= f.budget),
     };
     Some(SparseHeaps { ids, page: page as usize, revisions, pressure })
 }
