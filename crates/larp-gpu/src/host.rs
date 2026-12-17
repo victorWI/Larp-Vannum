@@ -2252,7 +2252,7 @@ pub fn require_gameplay_device() -> Result<(), &'static str> {
     PREWARMED.call_once(|| {
         crate::query::prewarm(8);
         crate::detile_gpu::prewarm();
-        if heap_scatter_on() || crate::abtest::on() {
+        if heap_scatter_on() {
             let _ = HEAP_SCATTER.get_or_init(|| HeapScatter::init(host));
         }
     });
@@ -18788,7 +18788,13 @@ impl Host {
                     size_of_val(&options) as u32,
                 )
             };
-            asked.is_ok() && options.GPUUploadHeapSupported.as_bool()
+            let supported = asked.is_ok() && options.GPUUploadHeapSupported.as_bool();
+            tracing::info!(
+                supported,
+                "host device: memory of the card that the processor writes to (GPU upload heaps: a recent Windows 11, \
+                 and Resizable BAR on)"
+            );
+            supported
         })
     }
 

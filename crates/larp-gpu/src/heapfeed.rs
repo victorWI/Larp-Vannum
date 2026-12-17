@@ -73,6 +73,11 @@ pub(crate) fn direct_wanted() -> bool {
     direct::wanted()
 }
 
+/// Whether the fed heap lies in card memory the CPU maps and is written there.
+pub(crate) fn direct_in_use() -> bool {
+    direct::in_use()
+}
+
 /// Whether the fed heap may be made in card memory the CPU maps
 /// ([`direct::mapped_heap_allowed`]).
 pub(crate) fn mapped_heap_allowed(upload_heaps: bool) -> bool {
@@ -386,7 +391,7 @@ pub(crate) fn note_heap_scatter_failed() {
 pub(crate) fn heap_scatter_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     let on = *ON.get_or_init(|| scatter_requested(std::env::var("LARP_HEAP_SCATTER").ok().as_deref()));
-    crate::abtest::heap_scatter(on) && !HEAP_SCATTER_FAILED.load(Ordering::Acquire)
+    on && !HEAP_SCATTER_FAILED.load(Ordering::Acquire)
 }
 
 fn scatter_requested(value: Option<&str>) -> bool {
@@ -1261,7 +1266,7 @@ impl Feed {
         made: &mut Option<Made>,
         later: &mut InPlace,
     ) -> Result<bool, Want> {
-        if self.direct == 0 {
+        if self.direct == 0 || !crate::abtest::heap_direct() {
             return Ok(false);
         }
         // Buffered small writes hold older bytes: queue them first (marked

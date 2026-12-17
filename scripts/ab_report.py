@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
-"""What each switched choice is worth, from a measuring run with LARP_AB_TEST.
+"""What each switched choice is worth, from a measuring run.
 
 Usage: ab_report.py <vannum-measure.log>
 
-The game switches the choices every report (about five seconds). Each report is compared
-with the ones around it, after taking out what the number of draws explains.
+Two tests share the reports of the card's times (one about every five seconds):
+- the A/B test, always on in a measuring run: two choices by turns. Each report is compared
+  with the ones around it, after taking out what the number of draws explains.
+- the settings test, F12: one of the title's settings at its lowest, between two reports as
+  it was. Each is compared with those two.
 """
 import re
 import statistics
 import sys
 
 FRAME = re.compile(r"([\d.]+) fps, ([\d.]+) ms/frame .*?(\d+) draws/frame")
-STATE = re.compile(r"a/b test.*?heap_scatter=(true|false) spread_updates=(true|false)")
+STATE = re.compile(r"a/b test.*?heap_direct=(true|false) spread_updates=(true|false)")
+TRIED = re.compile(r'settings test \(F12\): the frames.*?setting="([^"]+)"')
 CARD = re.compile(r"the card's time by what ran .*?graphics queue ([\d.]+) ms")
-WANTED = {
-    "idle between lists": r"between lists ([\d.]+) \(",
-    "behind the copy queue": r"behind a wait for the copy queue ([\d.]+) \(",
-    "heap scatter upload": r"layer: heap scatter upload[^\d;]* ([\d.]+) \(",
-    "structure updates": r"layer: ray-tracing structure updates[^\d;]* ([\d.]+) \(",
+ENTRY = re.compile(r"([^;]+?) (\d+\.\d{3}) \((\d+\.\d), (\d+\.\d{3})\)(?:; |$)")
+GROUPS = {
+    "idle between lists": r"^between lists$",
+    "behind the copy queue": r"behind a wait for the copy queue",
+    "bounced light": r"a53a7977fe762268|2fe078146e7045ff|be14e72d86362031|IrradianceCache",
+    "screen volumes": r"5a51983c7d66607b|b80cd30e37e3fa05|ba8d7e9186d13c60",
+    "structure updates": r"structure updates",
 }
 
 
@@ -27,15 +33,17 @@ def read(path):
         line = re.sub(r"\x1b\[[0-9;]*m", "", line)
         if m := STATE.search(line):
             state = (m[1] == "true", m[2] == "true")
+        elif m := TRIED.search(line):
+            state = m[1]
         elif m := CARD.search(line):
-            if state and frame and frame[1] > 2000 and frame[0] < 100:
+            row = None  # a menu or a loading screen: no neighbour across it
+            if state is not None and frame and frame[1] > 2000 and frame[0] < 250:
                 row = {"state": state, "frame": frame[0], "draws": frame[1], "card work": float(m[1])}
-                for name, pattern in WANTED.items():
-                    found = re.search(pattern, line)
-                    row[name] = float(found[1]) if found else 0.0
-                rows.append(row)
-            else:
-                rows.append(None)  # a menu or a loading screen: no neighbour across it
+                body = line.split("longest stretch in ms): ", 1)[1].split("; the draws of all")[0]
+                row["work"] = {n.strip(): float(ms) for n, ms, _, _ in ENTRY.findall(body)}
+                for name, pattern in GROUPS.items():
+                    row[name] = sum(ms for n, ms in row["work"].items() if re.search(pattern, n))
+            rows.append(row)
             state = None
         elif m := FRAME.search(line):
             frame = (float(m[2]), int(m[3]))
@@ -51,8 +59,7 @@ def slope(rows, key):
 
 def worth(rows, key, which):
     """The change by the choice `which`: every report against its neighbours in the other state."""
-    good = [r for r in rows if r]
-    per_draw = slope(good, key)
+    per_draw = slope([r for r in rows if r], key)
     diffs = []
     step = 1 if which == 0 else 2
     for i, row in enumerate(rows):
@@ -69,20 +76,65 @@ def worth(rows, key, which):
     return statistics.median(diffs), 1.57 * (q[2] - q[0]) / len(diffs) ** 0.5, len(diffs)
 
 
-def main():
-    rows = read(sys.argv[1])
+def ab(rows):
+    rows = [r if r and isinstance(r["state"], tuple) else None for r in rows]
     good = [r for r in rows if r]
+    print(f"A/B test: {len(good)} reports in the world")
     if len(good) < 12:
-        sys.exit(f"{len(good)} reports in the world: too few. Drive for at least five minutes.")
-    print(f"{len(good)} reports in the world, median {statistics.median(r['frame'] for r in good):.1f} ms a frame\n")
-    for which, name in enumerate(("heap scatter", "spread updates")):
+        print("  too few, drive for at least five minutes\n")
+        return
+    print(f"  median {statistics.median(r['frame'] for r in good):.1f} ms a frame\n")
+    for which, name in enumerate(("direct writes", "spread updates")):
+        if not any(r["state"][which] for r in good):
+            print(f"{name}: never on (direct writes need a newer Windows 11 and Smart Access Memory)\n")
+            continue
         print(f"{name} on, against off (ms a frame, below 0 is better):")
-        for key in ("frame", "card work", *WANTED):
+        for key in ("frame", "card work", *GROUPS):
             if found := worth(rows, key, which):
                 change, spread, n = found
                 sure = "" if abs(change) > spread else "   (within the noise)"
                 print(f"  {change:+6.2f} ± {spread:.2f}  {key}  [{n}]{sure}")
         print()
+
+
+def settings(rows):
+    # A run of reports with one label is one phase; of a longer one the first has the title's
+    # stop in it.
+    phases = []
+    for row in rows:
+        if not row or not isinstance(row["state"], str):
+            phases.append(None)
+        elif phases and phases[-1] and phases[-1][0]["state"] == row["state"]:
+            phases[-1].append(row)
+        else:
+            phases.append([row])
+    phases = [p and (p[1:] if len(p) > 1 else p) for p in phases]
+    tried = []
+    for i, phase in enumerate(phases):
+        if not phase or phase[0]["state"] == "as it was":
+            continue
+        around = [r for j in (i - 1, i + 1) if 0 <= j < len(phases) and phases[j] for r in phases[j] if r["state"] == "as it was"]
+        if around:
+            mean = lambda rs, key: statistics.fmean(r[key] for r in rs)
+            noise = max(r["frame"] for r in around) - min(r["frame"] for r in around)
+            change = mean(phase, "frame") - mean(around, "frame")
+            names = {n for r in phase + around for n in r["work"] if not n.startswith("between")}
+            by = {n: statistics.fmean(r["work"].get(n, 0) for r in phase) - statistics.fmean(r["work"].get(n, 0) for r in around) for n in names}
+            most = sorted(by.items(), key=lambda kv: kv[1])[:3]
+            tried.append((change, noise, phase[0]["state"], mean(around, "frame"), most))
+    if not tried:
+        print("Settings test: not run (F12 in a measuring run, standing still)")
+        return
+    print("Settings test, each at its lowest (ms a frame, below 0 is faster):")
+    for change, noise, name, before, most in sorted(tried, key=lambda t: t[0]):
+        saves = ", ".join(f"{n[:60]} {ms:+.2f}" for n, ms in most if ms < -0.1)
+        print(f"  {change:+6.2f} ± {noise:.2f} of {before:.1f}  {name}   {saves}")
+
+
+def main():
+    rows = read(sys.argv[1])
+    ab(rows)
+    settings(rows)
 
 
 main()

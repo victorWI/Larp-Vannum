@@ -195,6 +195,25 @@ pub(crate) fn hide_top() {
     take_away(Place::Top);
 }
 
+/// The settings' test at the top of the picture: what it does and how far it is (`part` of 1).
+pub fn show_test(headline: &str, detail: &str, part: f32) {
+    const COLUMNS: u16 = 48;
+    let row = |text: &str, tone| Row { band: Band::Plain, spans: vec![Span { column: 0, text: text.into(), tone }] };
+    let filled = (part.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;
+    show_at_top(Panel {
+        columns: COLUMNS,
+        rows: vec![
+            row(headline, Tone::Heading),
+            Row { band: Band::Meter { parts: vec![(filled, accent_rgb())], mark: None, thick: 6 }, spans: Vec::new() },
+            row(detail, Tone::Dim),
+        ],
+    });
+}
+
+pub fn hide_test() {
+    hide_top();
+}
+
 /// Shows the advisor's `panel` under the top's from the next present on.
 pub(crate) fn show_alert(panel: Panel) {
     put(Place::Alert, panel);

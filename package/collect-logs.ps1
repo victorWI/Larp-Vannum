@@ -48,6 +48,13 @@ try {
         $facts += "RAM: $([math]::Round($os.TotalVisibleMemorySize / 1MB, 1)) GB, commit limit $([math]::Round($os.TotalVirtualMemorySize / 1MB, 1)) GB"
         $facts += Get-CimInstance Win32_Processor | ForEach-Object { "CPU: $($_.Name.Trim())" }
         $facts += Get-CimInstance Win32_VideoController | ForEach-Object { "GPU: $($_.Name), driver $($_.DriverVersion), $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution) at $($_.CurrentRefreshRate) Hz" }
+        # The slot the card sits in: the lane count and speed of every link up to the processor.
+        $device = (Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | Select-Object -First 1).InstanceId
+        for ($i = 0; $device -like 'PCI*' -and $i -lt 5; $i++) {
+            $value = { param($key) (Get-PnpDeviceProperty -InstanceId $device -KeyName $key -ErrorAction SilentlyContinue).Data }
+            $facts += "PCIe link $i`: x$(& $value 'DEVPKEY_PciDevice_CurrentLinkWidth') gen $(& $value 'DEVPKEY_PciDevice_CurrentLinkSpeed') now, x$(& $value 'DEVPKEY_PciDevice_MaxLinkWidth') gen $(& $value 'DEVPKEY_PciDevice_MaxLinkSpeed') at most"
+            $device = & $value 'DEVPKEY_Device_Parent'
+        }
         $facts += Get-CimInstance Win32_PageFileUsage | ForEach-Object { "Page file: $($_.AllocatedBaseSize) MB" }
     } catch { $facts += "PC facts not available: $_" }
     Set-Content -LiteralPath (Join-Path $temp 'pc.txt') -Value $facts -Encoding UTF8

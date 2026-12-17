@@ -1,5 +1,10 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.2 beta**:
+  - Small updates are written straight into video memory, with no copies to wait for. This needs a Windows 11 newer than 23H2 and Smart Access Memory on. Without them nothing changes.
+  - Settings test: in a measuring run, stand still in a slow place and press **F12**. For about five minutes the game turns its own quality settings down one by one and back up, so the log shows which one is worth anything there. Nothing is saved. F12 again stops it.
+  - A measuring run also compares the two newest changes by itself, on and off every five seconds. The draw distance stays still meanwhile.
+  - "Collect logs" notes which slot speed your graphics card runs at.
 - **New in 0.5.1 beta**: the F10 menu and the shader loading screen are redrawn in Vannum's own colours, with smooth letters.
   - Left and Right change a setting directly. Tab or LB/RB goes to the next page.
   - Rows that do nothing on your PC are gone: NVIDIA-only options on a Radeon, HDR levels without HDR.
@@ -8,7 +13,6 @@ Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and ke
   - `LARP_AUTO_DETAIL`: the draw distance follows the frame rate. Under 30 fps it goes down in steps, with room to spare it comes back. It changes without a freeze, which the render resolution does not.
   - `LARP_RT_SPREAD_UPDATES`: moving shapes in reflections are updated every second frame, half of them each frame.
   - `LARP_ALIAS_TILED`: the picture's working buffers share video memory in small tiles. Off until you remove the `;` in front of it, so it can be tested alone.
-- A measuring run now compares by itself: it switches two choices on and off every five seconds, so one drive shows what each is worth on your card. The draw distance stays still meanwhile.
 - **Fixed in 0.5.0 beta**: 0.4.3 was slower, about 28 to 24 fps in the city. Its change to how small updates reach the graphics card is off again.
 - New in 0.4.3: the launcher shows Vannum's own version, without the VODKA buttons.
 - New in 0.4.2: fixes the crash (0x887A0006) right after the loading screen on RX 6000 cards. Ray tracing now waits until the card has finished the world's first scene data. New installs render at 960x540 and scale up, as LarpCity did.

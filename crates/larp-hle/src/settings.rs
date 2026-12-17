@@ -29,6 +29,7 @@
 mod autodetail;
 mod file;
 mod menu;
+mod sweep;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -40,6 +41,7 @@ use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Tar
 #[cfg(test)]
 pub(crate) use menu::first_binding_row;
 pub(crate) use menu::{BACK_PADS, BackPads, PAD_BACK, SCRIPT_BACK, input_with_pad_ids};
+pub use sweep::start_test;
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input,
     input_with_keys,
@@ -1025,6 +1027,10 @@ pub unsafe fn applying(block: *mut u8) {
     let draw_scale = draw_scale_value(&s.opts);
     let mut ours = Vec::new();
     for o in &mut s.opts {
+        // The settings' test has its own value in the block, or puts ours back itself.
+        if sweep::holds(o.def.key) {
+            continue;
+        }
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
@@ -1099,6 +1105,11 @@ pub unsafe fn applying(block: *mut u8) {
         } else {
             HDR_STEP.store(STEP_DONE, Ordering::Release);
         }
+    }
+    if first && larp_gpu::abtest::on() {
+        let own: Vec<_> = s.opts.iter().filter(|o| o.def.page == larp_game::settings::Page::Untested)
+            .filter_map(|o| Some(format!("{}={}", o.def.key, o.title?))).collect();
+        tracing::info!(values = own.join(" "), "settings: the title's own values at its first apply");
     }
     if first {
         println!(
@@ -1301,7 +1312,8 @@ pub unsafe fn asking(manager: usize) {
         unsafe { hdr_step(manager) };
     }
     let detail_waits = autodetail::frame();
-    if !QUEUED.load(Ordering::Acquire) && !detail_waits {
+    let testing = larp_gpu::abtest::on();
+    if !QUEUED.load(Ordering::Acquire) && !detail_waits && !testing {
         return;
     }
     #[cfg(feature = "diagnostics")]
@@ -1319,6 +1331,13 @@ pub unsafe fn asking(manager: usize) {
         count::held();
         return;
     }
+    // The value an option has without the settings' test.
+    let own = |key: &str| s.opts.iter().find(|o| o.def.key == key).and_then(|o| o.written().or(o.title));
+    let change = testing.then(|| sweep::step(own)).flatten();
+    if change.is_none() && !QUEUED.load(Ordering::Acquire) && !detail_waits {
+        return;
+    }
+    let back = change.and_then(|c| Some((c.back?, own(c.back?)?)));
     // Aligned as the title's own blocks; a copy the title only reads.
     let mut copy = vec![0u128; BLOCK_SIZE.div_ceil(16)];
     let block = copy.as_mut_ptr().cast::<u8>();
@@ -1332,6 +1351,14 @@ pub unsafe fn asking(manager: usize) {
     let mut recalc_draw_scale = autodetail::take_due();
     if recalc_draw_scale {
         given.push("draw_scale (auto detail)".to_owned());
+    }
+    let tried = change.and_then(|c| c.to).map(|t| (t.key, t.value));
+    for (key, value) in back.into_iter().chain(tried) {
+        if let Some(o) = s.opts.iter().find(|o| o.def.key == key) {
+            // SAFETY: our copy, BLOCK_SIZE bytes.
+            unsafe { put(block, o.def.target, value) };
+            given.push(format!("{key}={value} (settings test)"));
+        }
     }
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {

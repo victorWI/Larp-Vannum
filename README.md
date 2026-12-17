@@ -16,7 +16,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 ## Tuning: what to send
 
 1. Start menu → **Vannum - measuring on**.
-2. Play normally for at least 30 minutes. Then stand still for one minute in each of these, in this order: a busy street by day, a quiet place outdoors, a street with lamps at night, inside a building. Then drive fast for two minutes, press **F12** once, and close the game.
+2. Play normally for at least 30 minutes. Then stand still for one minute in each of these, in this order: a busy street by day, a quiet place outdoors, a street with lamps at night, inside a building. Then drive fast for two minutes, and close the game. For a slow place, stand still there and press **F12**: the settings test takes about five minutes.
 3. Start menu → **Vannum - collect logs**. Send `vannum-logs.zip` from the desktop. It holds no Windows user name and nothing is uploaded by itself.
 4. Start menu → **Vannum - measuring off**.
 
@@ -36,7 +36,9 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 | **No ray tracing before its scene exists**: the first world frames trace nothing until the card has finished the first scene builds, against a GPU hang on RX 6000 | `crates/larp-gpu/src/rt.rs` (`FirstTops`) | New, seen twice on this PC before it |
 | **Automatic draw distance**: goes down in steps under 30 fps and comes back with room to spare (`LARP_AUTO_DETAIL`) | `crates/larp-hle/src/settings/autodetail.rs` | Beta. Not the render resolution: one change of that stood still for 2.3 s here |
 | **Spread ray tracing updates**: skinned shapes are updated every second frame, half each frame (`LARP_RT_SPREAD_UPDATES`) | `crates/larp-gpu/src/rtspread.rs` | Beta. Not updating the top level in place: D3D12 forbids it when the list of objects changes, and RDNA 2 hangs on a broken one |
-| **A/B test in a measuring run**: the heap's grouped copy and the spread updates go on and off every report (`LARP_AB_TEST`), read by `scripts/ab_report.py` | `crates/larp-gpu/src/abtest.rs` | New |
+| **A/B test in a measuring run**: direct writes and the spread updates go on and off every report (`LARP_AB_TEST`), read by `scripts/ab_report.py` | `crates/larp-gpu/src/abtest.rs` | New |
+| **Settings test**, F12 in a measuring run: the title's quality settings go to their lowest one by one while the player stands still | `crates/larp-hle/src/settings/sweep.rs` | New |
+| **Direct writes**: the fed heap in card memory the processor writes to, VODKA's own (`LARP_HEAP_DIRECT`) | `package/vannum.ini` | On. Does nothing before Windows 11 24H2. VODKA's other way, one program for all copies (`LARP_HEAP_SCATTER`), took 6 ms a frame here |
 | **F10 menu and shader loading screen** in Vannum's own look: smooth letters (Archivo, OFL), fewer rows, Left/Right changes a value at once | `crates/larp-gpu/src/overlay/sans.rs`, `crates/larp-hle/src/settings/menu.rs` | New |
 | **Tiled memory sharing** on Radeon (`LARP_ALIAS_TILED`), VODKA's own | `package/vannum.ini` | Off, to be tested alone |
 | **Installer** and a release for every new `VANNUM_VERSION` | `scripts/vannum-setup.nsi`, `.github/workflows/build.yml` | New |
@@ -46,7 +48,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 ## Plan
 
 1. Measure: the same 20-minute route with LarpCity, VODKA and Vannum.
-2. Bounced light in busy places: `IrradianceCache_Shade` (`a53a7977fe762268`) goes from 1 to 11 ms a frame in the city and at the beach, with `2fe078146e7045ff` behind it from 0.4 to 5.5. The five slowest seconds of a nine minute drive (17 fps) are these two.
+2. Bounced light: in some streets `IrradianceCache_Shade` (`a53a7977fe762268`) goes from 0.5 to 25 ms a frame, with `2fe078146e7045ff` behind it, and three passes of fixed cost over the whole picture come on at the same moment (`5a51983c7d66607b`, `b80cd30e37e3fa05`, `ba8d7e9186d13c60`, 4.5 ms together). The number of light points stays the same (`IntegrateIrradianceSH` does not move), so each point costs ten times more. It comes and goes within seconds while driving: a kind of place, not time, and no leak. The settings test should say which of the title's settings governs it.
 3. Bring over from [vodka-rdna](https://github.com/VGLALALA/vodka-rdna): the clean-up after a paging stall, and the smarter texture trimming.
 4. Cheaper ray tracing: use the game's own 1/4 and 1/8 ray shadow shaders, then shorter light and reflection rays.
 
