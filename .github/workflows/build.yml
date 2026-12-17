@@ -43,6 +43,27 @@ jobs:
         env:
           VANNUM_FAST: ${{ inputs.full && '' || '1' }}
         run: .\scripts\package-vannum.ps1
+      - name: Check the package
+        run: |
+          $root = (Get-ChildItem dist -Directory -Filter 'Larp-Vannum-*').FullName
+          $need = 'vodka.exe', 'victory.exe', 'vannum-launcher.exe', 'vannum.ini', 'vannum-settings.ini',
+            'START-HERE.txt', 'vodka-portable.txt', 'LICENSE', 'data', 'cache', 'shader-replace', 'scripts'
+          $missing = $need | Where-Object { -not (Test-Path (Join-Path $root $_)) }
+          if ($missing) { throw "Missing from the package: $($missing -join ', ')" }
+          if ((Get-FileHash "$root\vodka.exe").Hash -ne (Get-FileHash "$root\victory.exe").Hash) { throw 'victory.exe differs' }
+          # Start it from an unrelated folder, as a launcher does, and see where it keeps its files.
+          Push-Location $env:RUNNER_TEMP
+          $out = & "$root\victory.exe" config 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Pop-Location
+          Write-Host $out
+          if ($code -ne 0) { throw "victory.exe config ended with $code" }
+          foreach ($folder in 'data', 'cache') {
+            if (-not $out.Contains((Join-Path $root $folder))) { throw "The $folder folder beside the program is not used" }
+          }
+          if (-not $out.Contains('card_budget=7000')) { throw 'vannum.ini was not read' }
+          Get-ChildItem $root | Format-Table Name, Length
+          Write-Host "Shaders: $((Get-ChildItem "$root\shader-replace" -File).Count)"
       - uses: actions/upload-artifact@v4
         with:
           name: larp-vannum-win64
