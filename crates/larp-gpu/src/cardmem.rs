@@ -569,7 +569,11 @@ pub(crate) fn pressure_tick(frame: u64) {
         .and_then(|f| crate::pager::elastic_tick(f.used, texture_heap_room(), f.target(), delta.budget));
     let card_floor = if reloading() { MOST_PRESSURE } else { card.as_ref().map_or(0, Figures::pressure_floor) };
     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
-    let shortage = shortage(refused, delta.space, budget, next_budget);
+    // Larp-Vannum: a pool held full on purpose refuses all the time. Only the
+    // card itself and an arena without room say that detail must go.
+    let steady = crate::pager::steady();
+    let pool_milli = if steady { 0 } else { pool_milli };
+    let shortage = if steady { delta.space } else { shortage(refused, delta.space, budget, next_budget) };
     if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor }) {
         PRESSURE_LEVEL.store(u64::from(level), Relaxed);
         tracing::info!(

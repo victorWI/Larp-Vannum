@@ -31,6 +31,7 @@ mod pix;
 mod made;
 mod heaps;
 mod refill;
+mod residency_priority;
 mod sparse;
 pub mod cardmem;
 mod hostmem;
