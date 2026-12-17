@@ -33,7 +33,8 @@ MEASURING WHAT EATS THE FPS
    2. Play normally for at least 30 minutes. Then stand still for one minute
       in each of these, in this order: a busy street by day, a quiet place
       outdoors, a street at night with lamps, inside a building. Then drive
-      fast for two minutes, press F12 once and close the game.
+      fast for two minutes. For a slow place: stand still there and press
+      F12, the settings test takes about five minutes. Close the game.
    3. Run COLLECT-LOGS.cmd. It puts vannum-logs.zip on your desktop, without
       your Windows user name. Nothing is uploaded by itself.
    4. Run MEASURE-OFF.cmd before normal play.
