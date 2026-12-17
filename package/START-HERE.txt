@@ -1,0 +1,30 @@
+LARP-VANNUM
+===========
+Keep everything in this folder together. Saves and settings are in "data",
+the shader cache is in "cache". Both launchers below use the same ones.
+
+A. WITH THE VANNUM LAUNCHER
+   1. Open vannum-launcher.exe.
+   2. Choose your game folder and let it download the runtime files (FSR).
+   3. Press Play. The first start builds shaders and can take 10 to 25 minutes.
+
+B. WITH AMERICAS LAUNCHER
+   Do A once first, so the runtime files are here.
+   1. Launch page: Add Custom Runner, and name it Vannum.
+   2. Choose to use a copy you already have, and pick this folder.
+      (It starts victory.exe, which is the same program as vodka.exe.)
+   3. Choose Xbox Series S and press Launch Game.
+
+KEYS
+   F9   performance panel
+   F10  settings
+   F12  reload: empties cached textures and loads them again, without
+        restarting the game. The picture is blurry for a moment and gets
+        sharp again in steps over about a minute.
+
+UPDATING
+   Unpack the new version into a new folder, then move your "data" and
+   "cache" folders into it.
+
+You need your own copy of the game. No game files are included.
+Built on VODKA by skuza and contributors, GPL-3.0-or-later. See LICENSE.

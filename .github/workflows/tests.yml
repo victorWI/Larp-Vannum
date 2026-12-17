@@ -1,0 +1,19 @@
+name: Tests of our changes
+
+# Started by hand: it compiles the crates again and costs build minutes.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo test --locked -p larp preset
+      - run: cargo test --locked -p larp-gpu --lib cardmem
+      - run: cargo test --locked -p larp-hle --lib first_run_choices
