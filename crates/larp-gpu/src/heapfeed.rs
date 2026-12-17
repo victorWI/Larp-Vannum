@@ -386,7 +386,7 @@ pub(crate) fn note_heap_scatter_failed() {
 pub(crate) fn heap_scatter_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     let on = *ON.get_or_init(|| scatter_requested(std::env::var("LARP_HEAP_SCATTER").ok().as_deref()));
-    on && !HEAP_SCATTER_FAILED.load(Ordering::Acquire)
+    crate::abtest::heap_scatter(on) && !HEAP_SCATTER_FAILED.load(Ordering::Acquire)
 }
 
 fn scatter_requested(value: Option<&str>) -> bool {

@@ -63,7 +63,7 @@ fn on() -> bool {
 
 /// Whether the in-place update of the bottom level at `dest` is left for the next frame.
 pub(crate) fn leaves(dest: u64) -> bool {
-    if !on() {
+    if !crate::abtest::spread_updates(on()) {
         return false;
     }
     static SPREAD: OnceLock<Mutex<Spread>> = OnceLock::new();

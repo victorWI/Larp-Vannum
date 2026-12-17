@@ -100,6 +100,10 @@ impl Preset {
     fn measure(&mut self, dir: &Path) {
         self.vars.retain(|(key, _)| key != "LARP_CARD_TIMES");
         self.vars.push(("LARP_CARD_TIMES".into(), "1".into()));
+        // Two choices by turns (`larp_gpu::abtest`), unless the file has it off.
+        if !self.vars.iter().any(|(key, _)| key == "LARP_AB_TEST") {
+            self.vars.push(("LARP_AB_TEST".into(), "1".into()));
+        }
         self.default_var("LARP_SHADER_NAMES", &dir.join("shader-names.tsv"));
     }
 

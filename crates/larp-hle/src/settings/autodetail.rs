@@ -119,7 +119,8 @@ pub(super) fn frame() -> bool {
     static AIM: OnceLock<Option<f64>> = OnceLock::new();
     static STATE: Mutex<Option<(Instant, Controller)>> = Mutex::new(None);
     let Some(aim) = *AIM.get_or_init(|| {
-        let aim = aim_from(std::env::var("LARP_AUTO_DETAIL").ok().as_deref());
+        // Its steps would hide what an A/B test measures.
+        let aim = aim_from(std::env::var("LARP_AUTO_DETAIL").ok().as_deref()).filter(|_| !larp_gpu::abtest::on());
         if let Some(fps) = aim {
             tracing::info!(fps, "auto detail: the draw distance follows the frame rate (LARP_AUTO_DETAIL)");
         }

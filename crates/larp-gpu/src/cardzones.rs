@@ -960,6 +960,7 @@ pub(crate) fn report() {
     let mut last_stage: Vec<(String, f64)> = last_stage.into_iter().collect();
     last_stage.sort_by(|a, b| b.1.total_cmp(&a.1));
     let draws: Vec<String> = last_stage.iter().take(HEAVIEST_DRAWS).map(|(name, ms)| format!("{name} {ms:.3}")).collect();
+    crate::abtest::report();
     crate::rtspread::report(frames);
     tracing::info!(
         "the card's time by what ran (LARP_CARD_TIMES), per frame over {frames:.0} frames: graphics queue {:.2} ms in {} kinds, compute \

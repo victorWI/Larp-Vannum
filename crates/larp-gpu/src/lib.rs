@@ -114,6 +114,7 @@ pub mod rootsize;
 mod renderopt;
 mod rt;
 mod rtspread;
+pub mod abtest;
 mod sampler;
 pub mod shader_cache;
 pub mod shader_replace;

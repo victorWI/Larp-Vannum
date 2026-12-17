@@ -36,6 +36,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 | **No ray tracing before its scene exists**: the first world frames trace nothing until the card has finished the first scene builds, against a GPU hang on RX 6000 | `crates/larp-gpu/src/rt.rs` (`FirstTops`) | New, seen twice on this PC before it |
 | **Automatic draw distance**: goes down in steps under 30 fps and comes back with room to spare (`LARP_AUTO_DETAIL`) | `crates/larp-hle/src/settings/autodetail.rs` | Beta. Not the render resolution: one change of that stood still for 2.3 s here |
 | **Spread ray tracing updates**: skinned shapes are updated every second frame, half each frame (`LARP_RT_SPREAD_UPDATES`) | `crates/larp-gpu/src/rtspread.rs` | Beta. Not updating the top level in place: D3D12 forbids it when the list of objects changes, and RDNA 2 hangs on a broken one |
+| **A/B test in a measuring run**: the heap's grouped copy and the spread updates go on and off every report (`LARP_AB_TEST`), read by `scripts/ab_report.py` | `crates/larp-gpu/src/abtest.rs` | New |
 | **Tiled memory sharing** on Radeon (`LARP_ALIAS_TILED`), VODKA's own | `package/vannum.ini` | Off, to be tested alone |
 | **Installer** and a release for every new `VANNUM_VERSION` | `scripts/vannum-setup.nsi`, `.github/workflows/build.yml` | New |
 | **More RAM for unpacked game data**: 1 GB instead of 512 MB | `package/vannum.ini` (`LARP_INFLATE_CACHE_MB`) | Not yet tried in the game |

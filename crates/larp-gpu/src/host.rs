@@ -2252,7 +2252,7 @@ pub fn require_gameplay_device() -> Result<(), &'static str> {
     PREWARMED.call_once(|| {
         crate::query::prewarm(8);
         crate::detile_gpu::prewarm();
-        if heap_scatter_on() {
+        if heap_scatter_on() || crate::abtest::on() {
             let _ = HEAP_SCATTER.get_or_init(|| HeapScatter::init(host));
         }
     });
