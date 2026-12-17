@@ -16,7 +16,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 ## Tuning: what to send
 
 1. Start menu → **Vannum - measuring on**.
-2. Play normally for at least 30 minutes. Then stand still for one minute in each of these, in this order: a busy street by day, a quiet place outdoors, a street with lamps at night, inside a building. Then drive fast for two minutes, and close the game. For a slow place, stand still there and press **F12**: the settings test takes about five minutes.
+2. Play normally for at least 30 minutes. Then stand still for one minute in each of these, in this order: a busy street by day, a quiet place outdoors, a street with lamps at night, inside a building. Then drive fast for two minutes, and close the game. For a slow place, stand still there and press **F12**: the settings test takes about two minutes.
 3. Start menu → **Vannum - collect logs**. Send `vannum-logs.zip` from the desktop. It holds no Windows user name and nothing is uploaded by itself.
 4. Start menu → **Vannum - measuring off**.
 
