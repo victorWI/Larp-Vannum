@@ -51,7 +51,10 @@ jobs:
           $missing = $need | Where-Object { -not (Test-Path (Join-Path $root $_)) }
           if ($missing) { throw "Missing from the package: $($missing -join ', ')" }
           if ((Get-FileHash "$root\vodka.exe").Hash -ne (Get-FileHash "$root\victory.exe").Hash) { throw 'victory.exe differs' }
-          # Start it from an unrelated folder, as a launcher does, and see where it keeps its files.
+          # Unpacked outside the source, where it refuses to keep saves, and started from an unrelated folder.
+          $installed = Join-Path $env:RUNNER_TEMP 'installed'
+          Copy-Item -LiteralPath $root -Destination $installed -Recurse
+          $root = $installed
           Push-Location $env:RUNNER_TEMP
           $out = & "$root\victory.exe" config 2>&1 | Out-String
           $code = $LASTEXITCODE
