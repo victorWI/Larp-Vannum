@@ -36,6 +36,29 @@ export const CORE_TOKEN_KEYS = ['bg', 'surface', 'fg', 'accent'] as const
 
 export const PALETTE_PRESETS: PalettePreset[] = [
   {
+    id: 'vannum',
+    backendPreset: 'vannum',
+    name: 'Vannum',
+    tagline: 'Night violet & coral',
+    scheme: 'dark',
+    tokens: {
+      bg: '#0b0a17',
+      'bg-elevated': '#121022',
+      surface: '#1b1930',
+      'surface-hover': '#2a2747',
+      border: '#252240',
+      'border-strong': '#433e68',
+      fg: '#f4f1fb',
+      'fg-muted': '#a9a3c4',
+      'fg-subtle': '#746e94',
+      accent: '#ff8363',
+      'accent-fg': '#1c0a12',
+      ok: '#5fd6a4',
+      warn: '#ffc46b',
+      danger: '#ff7d8d',
+    },
+  },
+  {
     id: 'ember',
     backendPreset: 'ember',
     name: 'Ember',
@@ -205,7 +228,7 @@ export function detectActivePreset(theme: Theme): PresetId {
   const found = PALETTE_PRESETS.find(
     preset => preset.id !== 'ink' && preset.backendPreset === theme.preset,
   )
-  return found ? found.id : 'ember'
+  return found ? found.id : 'vannum'
 }
 
 export function hasCustomTokenOverrides(theme: Theme): boolean {

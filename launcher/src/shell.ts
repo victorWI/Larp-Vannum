@@ -1,5 +1,6 @@
 import { requiredSetupFailure, syncRunnerControls } from './runner-settings'
 import { actionbar, requestPlayAfterFocus, updateActionbar, updateTopbarLiveChip } from './actionbar'
+import { mark } from './brand'
 import { applyGraphicsPreset } from './graphics-presets'
 import { handleFitAction } from './vram-fit'
 import { setPlayWhenDone } from './preparation'
@@ -280,7 +281,7 @@ function drawPaletteDrawer(): void {
 
   if (resetBtn) {
     resetBtn.textContent = custom ? t('Reset Overrides') : t('Reset Default')
-    resetBtn.disabled = !custom && activePreset === 'ember'
+    resetBtn.disabled = !custom && activePreset === 'vannum'
   }
 }
 
@@ -324,7 +325,7 @@ function applyTokenColorChange(tokenKey: string, hexValue: string, fromCoreAccen
   const resetBtn = el<HTMLButtonElement>('palette-reset-btn')
   if (resetBtn) {
     resetBtn.textContent = custom ? t('Reset Overrides') : t('Reset Default')
-    resetBtn.disabled = !custom && activePreset === 'ember'
+    resetBtn.disabled = !custom && activePreset === 'vannum'
   }
 
   scheduleColorSave()
@@ -530,7 +531,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'palette-reset': {
       const activePreset = detectActivePreset(state.config.theme)
       const custom = hasCustomTokenOverrides(state.config.theme)
-      state.config.theme = custom ? buildThemeForPreset(activePreset) : buildThemeForPreset('ember')
+      state.config.theme = custom ? buildThemeForPreset(activePreset) : buildThemeForPreset('vannum')
       applyThemeToDocument(state.config.theme)
       drawPaletteDrawer()
       updatePaletteTrigger()
@@ -698,8 +699,8 @@ function mountShell(): void {
       <div class="shell">
         <aside class="rail" aria-label="${tx('Launcher navigation')}">
           <div class="wordmark" data-tauri-drag-region aria-label="Larp-Vannum, built on VODKA">
-            <span class="wordmark-name" data-tauri-drag-region>VANNUM</span>
-            <span class="wordmark-by" data-tauri-drag-region>on VODKA</span>
+            ${mark('rail', 'wordmark-mark')}
+            <span class="wordmark-name" data-tauri-drag-region>Vannum</span>
           </div>
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
             ${Object.entries(pages).map(
@@ -733,6 +734,7 @@ function mountShell(): void {
         <div class="workspace">
           <main class="canvas" id="canvas">
             <div class="canvas-inner">
+              ${mark('hero', 'hero-mark')}
               <header class="page-head">
                 <h1 class="page-title" id="topbar-title">${tx('Play')}</h1>
                 <p class="page-meta" id="topbar-meta"></p>

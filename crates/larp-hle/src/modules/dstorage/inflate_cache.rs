@@ -154,7 +154,7 @@ fn budget() -> usize {
             .ok()
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or_else(|| budget_mb(super::total_ram_gib()))
-            .min(2048);
+            .min(8192);
         tracing::info!(mb, "dstorage: decoded zlib working set");
         mb * MIB / SHARDS
     })

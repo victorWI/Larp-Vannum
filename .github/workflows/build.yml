@@ -39,6 +39,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
           key: cargo-${{ hashFiles('Cargo.lock', 'launcher/src-tauri/Cargo.lock') }}
+      - name: Installer tool
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
       - name: Build and pack
         env:
           VANNUM_FAST: ${{ inputs.full && '' || '1' }}
@@ -47,7 +50,7 @@ jobs:
         run: |
           $root = (Get-ChildItem dist -Directory -Filter 'Larp-Vannum-*').FullName
           $need = 'vodka.exe', 'victory.exe', 'vannum-launcher.exe', 'vannum.ini', 'vannum-settings.ini',
-            'START-HERE.txt', 'MEASURE-ON.cmd', 'MEASURE-OFF.cmd', 'shader-names.tsv', 'vodka-portable.txt', 'LICENSE', 'data', 'cache', 'shader-replace', 'scripts'
+            'START-HERE.txt', 'MEASURE-ON.cmd', 'MEASURE-OFF.cmd', 'COLLECT-LOGS.cmd', 'collect-logs.ps1', 'shader-names.tsv', 'vodka-portable.txt', 'LICENSE', 'data', 'cache', 'shader-replace', 'scripts'
           $missing = $need | Where-Object { -not (Test-Path (Join-Path $root $_)) }
           if ($missing) { throw "Missing from the package: $($missing -join ', ')" }
           if ((Get-FileHash "$root\vodka.exe").Hash -ne (Get-FileHash "$root\victory.exe").Hash) { throw 'victory.exe differs' }
@@ -67,6 +70,57 @@ jobs:
           if (-not $out.Contains('card_budget=7200')) { throw 'vannum.ini was not read' }
           Get-ChildItem $root | Format-Table Name, Length
           Write-Host "Shaders: $((Get-ChildItem "$root\shader-replace" -File).Count)"
+      - name: Check the installer
+        run: |
+          $setup = (Resolve-Path dist\Vannum-Setup.exe).Path
+          $to = Join-Path $env:RUNNER_TEMP 'Vannum test'
+          function Install {
+            $p = Start-Process -FilePath $setup -ArgumentList '/S', "/D=$to" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "The installer ended with $($p.ExitCode)" }
+          }
+          Install
+          $packed = (Get-ChildItem dist -Directory -Filter 'Larp-Vannum-*').FullName
+          $a = Get-ChildItem $packed -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($packed.Length) }
+          foreach ($file in $a) { if (-not (Test-Path -LiteralPath "$to$file")) { throw "Not installed: $file" } }
+          $out = & "$to\victory.exe" config 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or -not $out.Contains((Join-Path $to 'data'))) { throw "The installed program failed: $out" }
+          foreach ($link in "$([Environment]::GetFolderPath('Desktop'))\Vannum.lnk", "$([Environment]::GetFolderPath('Programs'))\Vannum\Vannum.lnk") {
+            if (-not (Test-Path -LiteralPath $link)) { throw "No shortcut: $link" }
+          }
+          # An update keeps saves, replaces our shader files and sets a changed vannum.ini aside.
+          Set-Content "$to\data\save-test.txt" 'mine'
+          Set-Content "$to\shader-replace\old-test.hlsl" 'old'
+          Add-Content "$to\vannum.ini" '; my change'
+          Install
+          if ((Get-Content "$to\data\save-test.txt") -ne 'mine') { throw 'The update lost a save' }
+          if (Test-Path "$to\shader-replace\old-test.hlsl") { throw 'The update kept an old shader file' }
+          if (-not (Select-String -Path "$to\vannum-previous.ini" -Pattern 'my change' -Quiet)) { throw 'vannum.ini was not set aside' }
+          # The log collector, with Windows PowerShell as on the PC.
+          New-Item -ItemType Directory "$to\logs" -Force | Out-Null
+          Set-Content "$to\logs\vannum-game.log" 'opened C:\Users\somebody\AppData\x'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$to\collect-logs.ps1"
+          $zip = Join-Path ([Environment]::GetFolderPath('Desktop')) 'vannum-logs.zip'
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP\logs-test"
+          Get-Content "$env:RUNNER_TEMP\logs-test\pc.txt"
+          $line = Get-Content "$env:RUNNER_TEMP\logs-test\vannum-game.log"
+          if ($line -ne 'opened C:\Users\you\AppData\x') { throw "The user name stayed in the log: $line" }
+          # Removing it keeps the saves.
+          Start-Process -FilePath "$to\Uninstall.exe" -ArgumentList '/S', "_?=$to" -Wait
+          $left = Get-ChildItem $to -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($to.Length + 1) }
+          Write-Host "Left after removing: $($left -join ', ')"
+          if ($left -notcontains 'data\save-test.txt') { throw 'Removing it deleted a save' }
+          if ($left | Where-Object { $_ -notmatch '^(data\\|Uninstall\.exe$)' }) { throw 'Files were left behind' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            dist/Vannum-Setup.exe
+            dist/larp-vannum-win64.zip
+            dist/larp-vannum-SHA256.txt
+            VANNUM_VERSION
+            package/RELEASE-NOTES.md
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: larp-vannum-win64
@@ -74,3 +128,28 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
+
+  # A new VANNUM_VERSION makes a new release, which the README's download link always points to.
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          version=$(tr -d '[:space:]' < VANNUM_VERSION)
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version is already released"
+            exit 0
+          fi
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Vannum $version" \
+            --notes-file package/RELEASE-NOTES.md \
+            dist/Vannum-Setup.exe dist/larp-vannum-win64.zip dist/larp-vannum-SHA256.txt

@@ -1,0 +1,59 @@
+# Puts the logs, vannum.ini, the settings and a few facts about this PC in
+# vannum-logs.zip on the desktop. Your Windows user name is taken out first.
+# Nothing is sent anywhere.
+$ErrorActionPreference = 'Stop'
+$here = $PSScriptRoot
+$desktop = [Environment]::GetFolderPath('Desktop')
+if (-not $desktop) { $desktop = $here }
+$zip = Join-Path $desktop 'vannum-logs.zip'
+$temp = Join-Path ([IO.Path]::GetTempPath()) ('vannum-logs-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $temp | Out-Null
+
+function Copy-Clean($from, $name) {
+    # Line by line: a long evening's log can be hundreds of MB. The game may still have it open.
+    $in = New-Object IO.StreamReader((New-Object IO.FileStream($from, 'Open', 'Read', 'ReadWrite')))
+    $out = New-Object IO.StreamWriter((Join-Path $temp $name))
+    try {
+        while ($null -ne ($line = $in.ReadLine())) {
+            if ($line.IndexOf('Users', [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $line = $line -replace '(?i)(Users[\\/]+)[^\\/"'']+', '$1you'
+            }
+            $out.WriteLine($line)
+        }
+    } finally { $in.Dispose(); $out.Dispose() }
+}
+
+try {
+    $found = 0
+    $logs = Join-Path $here 'logs'
+    if (Test-Path -LiteralPath $logs) {
+        foreach ($log in Get-ChildItem -LiteralPath $logs -Filter 'vannum-*.log') { Copy-Clean $log.FullName $log.Name; $found++ }
+    }
+    foreach ($name in 'vannum.ini', 'launcher-config.json') {
+        $file = Join-Path $here $name
+        if (Test-Path -LiteralPath $file) { Copy-Clean $file $name }
+    }
+    $data = Join-Path $here 'data'
+    if (Test-Path -LiteralPath $data) {
+        $n = 0
+        foreach ($file in Get-ChildItem -LiteralPath $data -Recurse -Depth 3 -File -Filter 'settings.ini') {
+            $n++
+            Copy-Clean $file.FullName "settings-$n.ini"
+        }
+    }
+    $facts = @("Collected $(Get-Date -Format s)", "Logs: $found")
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem
+        $facts += "Windows: $($os.Caption) $($os.BuildNumber)"
+        $facts += "RAM: $([math]::Round($os.TotalVisibleMemorySize / 1MB, 1)) GB, commit limit $([math]::Round($os.TotalVirtualMemorySize / 1MB, 1)) GB"
+        $facts += Get-CimInstance Win32_Processor | ForEach-Object { "CPU: $($_.Name.Trim())" }
+        $facts += Get-CimInstance Win32_VideoController | ForEach-Object { "GPU: $($_.Name), driver $($_.DriverVersion), $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution) at $($_.CurrentRefreshRate) Hz" }
+        $facts += Get-CimInstance Win32_PageFileUsage | ForEach-Object { "Page file: $($_.AllocatedBaseSize) MB" }
+    } catch { $facts += "PC facts not available: $_" }
+    Set-Content -LiteralPath (Join-Path $temp 'pc.txt') -Value $facts -Encoding UTF8
+
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+    Compress-Archive -Path (Join-Path $temp '*') -DestinationPath $zip
+    if ($found) { Write-Host "Done: vannum-logs.zip is on your desktop. Put it in the chat." }
+    else { Write-Host "No game logs yet. Play first, then run this again." }
+} finally { Remove-Item -LiteralPath $temp -Recurse -Force }

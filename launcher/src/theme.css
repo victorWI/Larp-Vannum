@@ -23,6 +23,24 @@
  * ============================================================================ */
 
 :root,
+:root[data-theme="vannum"] {
+  color-scheme: dark;
+  --bg: #0b0a17;
+  --bg-elevated: #121022;
+  --surface: #1b1930;
+  --surface-hover: #2a2747;
+  --border: #252240;
+  --border-strong: #433e68;
+  --fg: #f4f1fb;
+  --fg-muted: #a9a3c4;
+  --fg-subtle: #746e94;
+  --accent: #ff8363;
+  --accent-fg: #1c0a12;
+  --ok: #5fd6a4;
+  --warn: #ffc46b;
+  --danger: #ff7d8d;
+}
+
 :root[data-theme="ember"] {
   color-scheme: dark;
   --bg: #0c0b0a;

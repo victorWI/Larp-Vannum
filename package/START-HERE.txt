@@ -29,15 +29,19 @@ LOGS
 
 MEASURING WHAT EATS THE FPS
    1. Close the game and run MEASURE-ON.cmd.
-   2. Play. Stand still for one minute in each of these, in this order:
-      a busy street by day, a quiet place outdoors, a street at night with
-      lamps, inside a building. Then drive fast for two minutes.
-   3. Close the game. Keep logs\vannum-measure.log.
+   2. Play normally for at least 30 minutes. Then stand still for one minute
+      in each of these, in this order: a busy street by day, a quiet place
+      outdoors, a street at night with lamps, inside a building. Then drive
+      fast for two minutes, press F12 once and close the game.
+   3. Run COLLECT-LOGS.cmd. It puts vannum-logs.zip on your desktop, without
+      your Windows user name. Nothing is uploaded by itself.
    4. Run MEASURE-OFF.cmd before normal play.
+   The installer put these three in the Start menu, under Vannum.
 
 UPDATING
-   Unpack the new version into a new folder, then move your "data" and
-   "cache" folders into it.
+   Run the new Vannum-Setup.exe and keep the same folder. Saves, settings and
+   cache stay. If you changed vannum.ini, your version is vannum-previous.ini.
+   (From the zip: unpack into a new folder, then move "data" and "cache".)
 
 You need your own copy of the game. No game files are included.
 Built on VODKA by skuza and contributors, GPL-3.0-or-later. See LICENSE.

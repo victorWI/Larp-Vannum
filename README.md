@@ -4,6 +4,22 @@ A personal fork of [VODKA](https://github.com/skuza-oss/vodka) tuned for one PC:
 
 It needs your own copy of the game. This repository holds no game files.
 
+## Install
+
+1. Download **[Vannum-Setup.exe](https://github.com/victorWI/Larp-Vannum/releases/latest/download/Vannum-Setup.exe)** and run it. Windows may say it does not know the app, because the file is not signed: **More info → Run anyway**.
+2. Vannum opens. Choose your game folder, let it download FSR, press **Play**. The first start builds shaders for 10 to 25 minutes.
+
+Updating is the same: download it again and run it over the old one. Saves and settings stay.
+
+For **Americas Launcher**, add a custom runner and, under "Already have it?", pick the folder Vannum was installed in (normally `%LOCALAPPDATA%\Larp-Vannum`).
+
+## Tuning: what to send
+
+1. Start menu → **Vannum - measuring on**.
+2. Play normally for at least 30 minutes. Then stand still for one minute in each of these, in this order: a busy street by day, a quiet place outdoors, a street with lamps at night, inside a building. Then drive fast for two minutes, press **F12** once, and close the game.
+3. Start menu → **Vannum - collect logs**. Send `vannum-logs.zip` from the desktop. It holds no Windows user name and nothing is uploaded by itself.
+4. Start menu → **Vannum - measuring off**.
+
 ## What is different from VODKA 0.7.7
 
 | Change | Where | State |
@@ -15,7 +31,9 @@ It needs your own copy of the game. This repository holds no game files.
 | **F12 reload key**: empties cached textures and streams them again without a restart | `crates/larp-gpu/src/cardmem.rs`, `mips.rs`, `host.rs`, `larp-hle/.../gameinput.rs` | Logic tested, not yet tried in the game |
 | **Preset file** `vannum.ini`, read by the program itself, so it works from any launcher | `apps/larp/src/preset.rs` | New |
 | **First-run settings** taken from what runs steadily on this PC | `package/vannum-settings.ini` | New |
-| **Own launcher**: own name, icon and data folder; never replaces itself with a VODKA release | `launcher/` | New |
+| **Own launcher**: own look, name, icon and data folder; never replaces itself with a VODKA release | `launcher/` (look: `src/vannum.css`, `src/brand.ts`) | New |
+| **Installer** and a release for every new `VANNUM_VERSION` | `scripts/vannum-setup.nsi`, `.github/workflows/build.yml` | New |
+| **More RAM for unpacked game data**: 3 GB instead of 512 MB | `package/vannum.ini` (`LARP_INFLATE_CACHE_MB`) | Not yet tried in the game |
 | **Americas Launcher**: can be linked as a custom runner | `scripts/package-vannum.ps1` | New |
 
 ## Plan
@@ -25,9 +43,9 @@ It needs your own copy of the game. This repository holds no game files.
 3. Bring over from [vodka-rdna](https://github.com/VGLALALA/vodka-rdna): the clean-up after a paging stall, and the smarter texture trimming.
 4. Cheaper ray tracing: use the game's own 1/4 and 1/8 ray shadow shaders, then shorter light and reflection rays.
 
-## Getting a build
+## Building
 
-Every push builds a Windows version: **Actions → Build Windows → newest run → Artifacts**. Unpack it and read `START-HERE.txt`.
+Every push to `main` builds and checks a Windows version on GitHub. Raising `VANNUM_VERSION` also publishes it under Releases, with `package/RELEASE-NOTES.md` as its text.
 
 ## Credits and license
 

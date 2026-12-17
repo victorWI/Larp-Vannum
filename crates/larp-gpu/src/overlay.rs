@@ -290,6 +290,23 @@ fn parse_hex_rgb(value: &str) -> Option<[u8; 3]> {
 }
 
 impl OverlayPalette {
+    /// Larp-Vannum's own, as the launcher's.
+    const VANNUM: Self = Self {
+        bg: [0x0b, 0x0a, 0x17],
+        bg_elevated: [0x12, 0x10, 0x22],
+        surface: [0x1b, 0x19, 0x30],
+        surface_hover: [0x2a, 0x27, 0x47],
+        border: [0x25, 0x22, 0x40],
+        border_strong: [0x43, 0x3e, 0x68],
+        fg: [0xf4, 0xf1, 0xfb],
+        fg_muted: [0xa9, 0xa3, 0xc4],
+        fg_subtle: [0x74, 0x6e, 0x94],
+        accent: [0xff, 0x83, 0x63],
+        ok: [0x5f, 0xd6, 0xa4],
+        warn: [0xff, 0xc4, 0x6b],
+        danger: [0xff, 0x7d, 0x8d],
+    };
+
     const EMBER: Self = Self {
         bg: [0x0c, 0x0b, 0x0a],
         bg_elevated: [0x14, 0x12, 0x10],
@@ -388,6 +405,7 @@ impl OverlayPalette {
 
     fn from_preset(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
+            "vannum" => Some(Self::VANNUM),
             "ember" => Some(Self::EMBER),
             "obsidian" => Some(Self::OBSIDIAN),
             "paper" => Some(Self::PAPER),

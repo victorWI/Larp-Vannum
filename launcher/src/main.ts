@@ -97,6 +97,7 @@ import './mods.css'
 import './theme.css'
 import './style.css'
 import './shell.css'
+import './vannum.css'
 
 function wireEvents(): void {
   app.addEventListener('click', async event => {
