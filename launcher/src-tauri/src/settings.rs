@@ -152,7 +152,17 @@ pub fn path(data_dir: &Path) -> std::path::PathBuf {
 }
 
 pub fn load(data_dir: &Path) -> Result<Values> {
-    Ok(parse(&read_optional(&path(data_dir))?))
+    Ok(parse(&read_or_first_run(&path(data_dir))?))
+}
+
+/// The settings file, or before there is one Larp-Vannum's first-run choices
+/// (`vannum-settings.ini` beside the launcher), so both launchers start alike.
+fn read_or_first_run(path: &Path) -> Result<String> {
+    if path.exists() {
+        return read_optional(path);
+    }
+    let choices = std::env::current_exe().ok().map(|exe| exe.with_file_name("vannum-settings.ini"));
+    choices.map_or_else(|| Ok(String::new()), |file| read_optional(&file))
 }
 
 fn comment_only(line: &str) -> Option<String> {
@@ -296,7 +306,7 @@ pub(crate) fn apply_profile(text: &str, values: &Values) -> Result<String> {
 
 pub fn save(data_dir: &Path, changes: &Values) -> Result<Values> {
     let path = path(data_dir);
-    let before = read_optional(&path)?;
+    let before = read_or_first_run(&path)?;
     let after = rewrite(&before, changes)?;
     if before != after || !path.exists() {
         atomic_write(&path, after.as_bytes())?;

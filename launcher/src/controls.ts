@@ -29,10 +29,10 @@ export const pathFields: PathFieldMeta[] = [
   },
   {
     key: 'larpExe',
-    label: 'VODKA core',
-    shortLabel: 'VODKA core',
+    label: 'Vannum core',
+    shortLabel: 'Vannum core',
     ext: 'exe',
-    help: 'Path to the VODKA core',
+    help: 'Path to the Vannum core',
   },
   {
     key: 'dataDir',
