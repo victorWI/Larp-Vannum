@@ -2383,6 +2383,9 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
         });
         return None;
     };
+    if held_back(hash, title.unwrap_or(0)) {
+        return None;
+    }
     list.note_rt_read();
     let pool = ready.copies.gpu;
     if let Some(title) = title {
@@ -2429,6 +2432,91 @@ fn in_structure_memory(at: u64) -> bool {
 /// Other adapters retain the existing empty-TLAS fallback by default.
 fn drop_unbuilt() -> bool {
     crate::vendor::policy().drop_unbuilt_rt
+}
+
+/// How many top levels the card finishes before anything is traced ([`FirstTops`]): the title
+/// has more than one and builds them every frame, so this is the world's first few frames.
+const TOPS_BEFORE_TRACING: u64 = 8;
+/// The most those first frames are waited for once one top level is finished.
+const FIRST_TOPS_WAIT_MS: u64 = 3_000;
+
+/// Larp-Vannum: holds every trace back until the card has *finished* the title's first top
+/// levels. The rule of [`structure`] asks whether a build was recorded, by any thread. In the
+/// world's first frames a trace can be recorded after the build of its top level and still run
+/// ahead of it, and a program that picks its structures from the view heap
+/// ([`heap_structures`]) is shown the empty top level until the first one is finished. On
+/// RDNA 2 such a trace never ends: the device was removed (0x887A0006) in the first world
+/// frame of an RX 6650 XT, twice in a row, with none of the drops a good start logs there.
+struct FirstTops {
+    finished: AtomicU64,
+    first_ms: AtomicU64,
+    open: std::sync::atomic::AtomicBool,
+}
+
+static GATE: FirstTops = FirstTops::new();
+
+impl FirstTops {
+    const fn new() -> FirstTops {
+        FirstTops {
+            finished: AtomicU64::new(0),
+            first_ms: AtomicU64::new(u64::MAX),
+            open: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// A top level's build has run on the card.
+    fn landed(&self) {
+        if !self.open.load(Ordering::Relaxed) {
+            self.first_ms.fetch_min(crate::host::now_ms(), Ordering::Relaxed);
+            self.finished.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    /// Whether traces may run at `now` milliseconds. Once open it stays open.
+    fn is_open(&self, now: u64) -> bool {
+        if self.open.load(Ordering::Acquire) {
+            return true;
+        }
+        let finished = self.finished.load(Ordering::Acquire);
+        let open = finished >= TOPS_BEFORE_TRACING
+            || (finished > 0 && now.saturating_sub(self.first_ms.load(Ordering::Relaxed)) >= FIRST_TOPS_WAIT_MS);
+        if open && !self.open.swap(true, Ordering::AcqRel) {
+            tracing::info!(finished, "host ray tracing: the card has finished the first top levels, tracing starts");
+        }
+        open
+    }
+}
+
+/// Whether a dispatch that traces is dropped because of [`FirstTops`], where unbuilt
+/// structures are dropped at all ([`drop_unbuilt`]: Radeon by default).
+fn held_back(hash: &str, title: u64) -> bool {
+    if GATE.open.load(Ordering::Acquire) || !drop_unbuilt() || GATE.is_open(crate::host::now_ms()) {
+        return false;
+    }
+    count(hash, P_DROPPED);
+    dropped_unbuilt(hash, title, "the card has not finished the world's first top levels yet");
+    true
+}
+
+#[test]
+fn first_tops_hold_traces_until_the_card_has_finished_some() {
+    let g = FirstTops::new();
+    assert!(!g.is_open(0));
+    assert!(!g.is_open(u64::MAX), "with nothing built, no wait opens it");
+    for _ in 1..TOPS_BEFORE_TRACING {
+        g.landed();
+    }
+    let first = g.first_ms.load(Ordering::Relaxed);
+    assert!(!g.is_open(first));
+    g.landed();
+    assert!(g.is_open(first));
+    assert!(g.is_open(0), "it stays open");
+    // A title that builds only one is not left without ray tracing.
+    let g = FirstTops::new();
+    g.landed();
+    let first = g.first_ms.load(Ordering::Relaxed);
+    assert!(!g.is_open(first + FIRST_TOPS_WAIT_MS - 1));
+    assert!(g.is_open(first + FIRST_TOPS_WAIT_MS));
 }
 
 /// A dispatch of the program `hash` dropped by [`drop_unbuilt`]'s rule: said once per program.
@@ -3127,6 +3215,7 @@ impl Drop for Remake {
             if !v.publish(g, self.submission) {
                 return;
             }
+            GATE.landed();
             let mut guard = heap_slots_mut();
             let slots = guard.get_or_insert_with(Slots::default);
             let shown = Shown { resource: g.resource.clone(), gpu: g.gpu, generation: Some(g.clone()) };
@@ -3268,6 +3357,9 @@ fn slot_owners(
 pub(crate) fn heap_structures(list: &HostList, hash: &str) -> bool {
     if made().is_none() {
         count(hash, P_DROPPED);
+        return false;
+    }
+    if held_back(hash, 0) {
         return false;
     }
     list.note_rt_read();
