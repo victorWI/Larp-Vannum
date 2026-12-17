@@ -41,6 +41,20 @@ pub const SWITCHES: &[Switch] = &[
         live: false,
     },
     Switch {
+        key: "LARP_LIGHT_PROGRAMS",
+        label: "Light programs",
+        about: "How the five programs of bounced light are built. Try them in a street with many lamps, with F9 open.",
+        choices: &[
+            ("vodka", "VODKA"),
+            ("larpcity", "LarpCity style"),
+            ("light", "lighter"),
+            ("small", "small groups"),
+            ("small-larpcity", "small, LarpCity"),
+        ],
+        unset: "vodka",
+        live: true,
+    },
+    Switch {
         key: "LARP_AUTO_DETAIL",
         label: "Automatic draw distance",
         about: "Under this frame rate, far objects and grass go down to 70 percent. They can pop in and out.",
@@ -239,17 +253,38 @@ pub fn pick(i: usize, to: usize) -> std::io::Result<bool> {
     store.picks = picks;
     // The heap the card's writes go to is made at the start, or not at all.
     let live = switch.live && !(switch.key == "LARP_HEAP_DIRECT" && store.began[i] == "0")
-        && !(switch.key != "LARP_AUTO_DETAIL" && crate::abtest::on());
+        && !(matches!(switch.key, "LARP_HEAP_DIRECT" | "LARP_RT_SPREAD_UPDATES") && crate::abtest::on());
     if live {
         store.running[i] = value.to_owned();
         match switch.key {
             "LARP_HEAP_DIRECT" => crate::abtest::set_heap_direct(value == "1"),
             "LARP_RT_SPREAD_UPDATES" => crate::rtspread::set(value == "1"),
+            "LARP_LIGHT_PROGRAMS" => crate::pipeline::sorts::choose(value),
             _ => {}
         }
     }
     tracing::info!(switch = switch.key, value, now = live, "F10, Vannum: picked");
     Ok(live)
+}
+
+/// The sorts of light programs there are, for the light test (F12 in a measuring run).
+pub fn light_sorts() -> impl ExactSizeIterator<Item = &'static str> {
+    crate::pipeline::sorts::SORTS.iter().map(|s| s.0)
+}
+
+/// Has all of them made.
+pub fn want_light_sorts() {
+    crate::pipeline::sorts::want_all();
+}
+
+/// How many programs have sort `at`; `None` while they are being made.
+pub fn light_sort_made(at: usize) -> Option<usize> {
+    crate::pipeline::sorts::made(at)
+}
+
+/// The test's own in place of the player's pick; `None`: the pick again.
+pub fn hold_light_sort(at: Option<usize>) {
+    crate::pipeline::sorts::hold(at);
 }
 
 /// Every pick forgotten: the next start goes by `vannum.ini` alone.

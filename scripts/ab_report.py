@@ -15,7 +15,7 @@ import sys
 
 FRAME = re.compile(r"([\d.]+) fps, ([\d.]+) ms/frame .*?(\d+) draws/frame")
 STATE = re.compile(r"a/b test.*?heap_direct=(true|false) spread_updates=(true|false)")
-TRIED = re.compile(r'settings test \(F12\): the frames.*?setting="([^"]+)"')
+TRIED = re.compile(r'(?:settings|light) test \(F12\): the frames.*?setting="([^"]+)"')
 CARD = re.compile(r"the card's time by what ran .*?graphics queue ([\d.]+) ms")
 ENTRY = re.compile(r"([^;]+?) (\d+\.\d{3}) \((\d+\.\d), (\d+\.\d{3})\)(?:; |$)")
 GROUPS = {

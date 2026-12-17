@@ -1027,10 +1027,6 @@ pub unsafe fn applying(block: *mut u8) {
     let draw_scale = draw_scale_value(&s.opts);
     let mut ours = Vec::new();
     for o in &mut s.opts {
-        // The settings' test has its own value in the block, or puts ours back itself.
-        if sweep::holds(o.def.key) {
-            continue;
-        }
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
@@ -1312,8 +1308,10 @@ pub unsafe fn asking(manager: usize) {
         unsafe { hdr_step(manager) };
     }
     let detail_waits = autodetail::frame();
-    let testing = larp_gpu::abtest::on();
-    if !QUEUED.load(Ordering::Acquire) && !detail_waits && !testing {
+    if larp_gpu::abtest::on() {
+        sweep::step();
+    }
+    if !QUEUED.load(Ordering::Acquire) && !detail_waits {
         return;
     }
     #[cfg(feature = "diagnostics")]
@@ -1331,13 +1329,6 @@ pub unsafe fn asking(manager: usize) {
         count::held();
         return;
     }
-    // The value an option has without the settings' test.
-    let own = |key: &str| s.opts.iter().find(|o| o.def.key == key).and_then(|o| o.written().or(o.title));
-    let change = testing.then(|| sweep::step(own)).flatten();
-    if change.is_none() && !QUEUED.load(Ordering::Acquire) && !detail_waits {
-        return;
-    }
-    let back = change.and_then(|c| Some((c.back?, own(c.back?)?)));
     // Aligned as the title's own blocks; a copy the title only reads.
     let mut copy = vec![0u128; BLOCK_SIZE.div_ceil(16)];
     let block = copy.as_mut_ptr().cast::<u8>();
@@ -1351,14 +1342,6 @@ pub unsafe fn asking(manager: usize) {
     let mut recalc_draw_scale = autodetail::take_due();
     if recalc_draw_scale {
         given.push("draw_scale (auto detail)".to_owned());
-    }
-    let tried = change.and_then(|c| c.to).map(|t| (t.key, t.value));
-    for (key, value) in back.into_iter().chain(tried) {
-        if let Some(o) = s.opts.iter().find(|o| o.def.key == key) {
-            // SAFETY: our copy, BLOCK_SIZE bytes.
-            unsafe { put(block, o.def.target, value) };
-            given.push(format!("{key}={value} (settings test)"));
-        }
     }
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {

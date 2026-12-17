@@ -16,7 +16,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 ## Tuning: what to send
 
 1. Start menu → **Vannum - measuring on**.
-2. Play normally for at least 30 minutes. Then stand still for one minute in each of these, in this order: a busy street by day, a quiet place outdoors, a street with lamps at night, inside a building. Then drive fast for two minutes, and close the game. For a slow place, stand still there and press **F12**: the settings test takes about two minutes.
+2. Play normally for at least 30 minutes. Then stand still for one minute in each of these, in this order: a busy street by day, a quiet place outdoors, a street with lamps at night, inside a building. Then drive fast for two minutes, and close the game. For a slow place, stand still there and press **F12**: the light test takes about two minutes.
 3. Start menu → **Vannum - collect logs**. Send `vannum-logs.zip` from the desktop. It holds no Windows user name and nothing is uploaded by itself.
 4. Start menu → **Vannum - measuring off**.
 
@@ -37,7 +37,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 | **Automatic draw distance**: goes down in steps under 30 fps and comes back with room to spare (`LARP_AUTO_DETAIL`) | `crates/larp-hle/src/settings/autodetail.rs` | Beta. Not the render resolution: one change of that stood still for 2.3 s here |
 | **Spread ray tracing updates**: skinned shapes are updated every second frame, half each frame (`LARP_RT_SPREAD_UPDATES`) | `crates/larp-gpu/src/rtspread.rs` | Beta. Not updating the top level in place: D3D12 forbids it when the list of objects changes, and RDNA 2 hangs on a broken one |
 | **A/B test in a measuring run**: direct writes and the spread updates go on and off every report (`LARP_AB_TEST`), read by `scripts/ab_report.py` | `crates/larp-gpu/src/abtest.rs` | New |
-| **Settings test**, F12 in a measuring run: the title's quality settings go to their lowest one by one while the player stands still | `crates/larp-hle/src/settings/sweep.rs` | New |
+| **Light test**, F12 in a measuring run: the programs of bounced light in each way they can be built, by turns | `crates/larp-hle/src/settings/sweep.rs`, `crates/larp-gpu/src/pipeline/sorts.rs`, `crates/larp-shader/src/emit/recipe.rs` | New |
 | **Direct writes**: the fed heap in card memory the processor writes to, VODKA's own (`LARP_HEAP_DIRECT`) | `package/vannum.ini` | On. Does nothing before Windows 11 24H2. VODKA's other way, one program for all copies (`LARP_HEAP_SCATTER`), took 6 ms a frame here |
 | **F10 menu and shader loading screen** in Vannum's own look: smooth letters (Archivo, OFL), fewer rows, Left/Right changes a value at once | `crates/larp-gpu/src/overlay/sans.rs`, `crates/larp-hle/src/settings/menu.rs` | New |
 | **Tiled memory sharing** on Radeon (`LARP_ALIAS_TILED`), VODKA's own | `package/vannum.ini` | Off, to be tested alone |

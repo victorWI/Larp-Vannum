@@ -108,7 +108,7 @@ pub const ALL: u32 = MODULE | FIRST;
 /// addresses become one ([`Module::fuse_cbuffer_rows`]).
 pub(crate) fn abi_wide_loads() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::emit::lower::env_switch_on("LARP_ABI_WIDE_LOADS"))
+    crate::emit::recipe::switch(&ON, "LARP_ABI_WIDE_LOADS")
 }
 
 /// `LARP_NEXTGEN_CODEGEN` (default on; `0`, `off` or `false` turns it off):
@@ -117,7 +117,7 @@ pub(crate) fn abi_wide_loads() -> bool {
 /// strength reductions.
 pub(crate) fn nextgen_codegen() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::emit::lower::env_switch_on("LARP_NEXTGEN_CODEGEN"))
+    crate::emit::recipe::switch(&ON, "LARP_NEXTGEN_CODEGEN")
 }
 
 /// `LARP_EXACT_VIEW_ID` (default on; `0`, `off`, `false`, `no` turns it off):
@@ -134,7 +134,7 @@ pub(crate) fn exact_view_id() -> bool {
 /// quad/uniform shuffle folding to `.f32` and `quadReadLaneAt`/`quadOp`.
 pub(crate) fn wave32_intrinsics() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::emit::lower::env_switch_on("LARP_WAVE32_INTRINSICS"))
+    crate::emit::recipe::switch(&ON, "LARP_WAVE32_INTRINSICS")
 }
 
 /// `LARP_GFX_REG_OPT` (default on; `0`, `off` or `false` turns it off):
@@ -144,7 +144,7 @@ pub(crate) fn wave32_intrinsics() -> bool {
 /// whose pressure chooses `Balanced` automatically rematerializes cheap ops.
 pub(crate) fn gfx_reg_opt() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::emit::lower::env_switch_on("LARP_GFX_REG_OPT"))
+    crate::emit::recipe::switch(&ON, "LARP_GFX_REG_OPT")
 }
 
 /// `LARP_WAVE_UNIFORM_OPT` (default on; `0`, `off` or `false` turns it off):
@@ -152,7 +152,7 @@ pub(crate) fn gfx_reg_opt() -> bool {
 /// broadcast folding in [`Module::fold_uniform_wave_reads`].
 pub(crate) fn wave_uniform_opt() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::emit::lower::env_switch_on("LARP_WAVE_UNIFORM_OPT"))
+    crate::emit::recipe::switch(&ON, "LARP_WAVE_UNIFORM_OPT")
 }
 
 /// What [`Module::wave_uniformity`] proved: the values that are one value
@@ -2180,7 +2180,7 @@ impl Module {
         if passes & (FOLD | DEAD) == (FOLD | DEAD) && !self.blocks.is_empty() {
             static EXEC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             if !self.pixel_stage
-                && *EXEC.get_or_init(|| crate::emit::lower::env_switch_on("LARP_EXEC_CLEANUP"))
+                && crate::emit::recipe::switch(&EXEC, "LARP_EXEC_CLEANUP")
                 && self.fold_exec_masks()
             {
                 self.prune();
@@ -2265,7 +2265,7 @@ impl Module {
             static TEXTURES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             if passes & DEAD != 0
                 && !self.blocks.is_empty()
-                && *TEXTURES.get_or_init(|| crate::emit::lower::env_switch_on("LARP_MATERIAL_READS"))
+                && crate::emit::recipe::switch(&TEXTURES, "LARP_MATERIAL_READS")
             {
                 self.reuse_material_reads();
             }
@@ -2280,7 +2280,7 @@ impl Module {
         if passes & (LOADS | DEAD) == (LOADS | DEAD) {
             static FORWARD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             if self.abi_wide()
-                && *FORWARD.get_or_init(|| crate::emit::lower::env_switch_on("LARP_FORWARD_RAW_LANES"))
+                && crate::emit::recipe::switch(&FORWARD, "LARP_FORWARD_RAW_LANES")
                 && self.forward_raw_lanes()
             {
                 self.drop_dead();
@@ -2301,12 +2301,12 @@ impl Module {
             }
             if passes & REUSE != 0 && !self.blocks.is_empty() {
                 static OPTIONS: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
-                let (remat, schedule) = *OPTIONS.get_or_init(|| {
+                let (remat, schedule) = if crate::emit::recipe::plain() { (false, false) } else { *OPTIONS.get_or_init(|| {
                     (
                         crate::emit::lower::env_switch_on("LARP_REMATERIALIZE"),
                         crate::emit::lower::env_switch_on("LARP_SCHED_LOADS"),
                     )
-                });
+                }) };
                 if remat || schedule {
                     self.relieve_pressure(remat, schedule);
                 }
@@ -2316,7 +2316,7 @@ impl Module {
             if passes & REUSE != 0 && self.gfx_reg() {
                 self.sink_stage_inputs();
                 static INPUTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                if *INPUTS.get_or_init(|| crate::emit::lower::env_switch_on("LARP_LOCAL_INPUTS")) {
+                if crate::emit::recipe::switch(&INPUTS, "LARP_LOCAL_INPUTS") {
                     self.local_inputs();
                 }
             }
@@ -8802,7 +8802,7 @@ impl Module {
         }
         static IMPLICATIONS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let implications =
-            *IMPLICATIONS.get_or_init(|| crate::emit::lower::env_switch_on("LARP_EXEC_EDGES"));
+            crate::emit::recipe::switch(&IMPLICATIONS, "LARP_EXEC_EDGES");
         let yes_value = self.bool(true);
         let no_value = self.bool(false);
         for &b in &tree.order {
@@ -8882,7 +8882,7 @@ impl Module {
             return false;
         }
         static DYNAMIC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let dynamic = *DYNAMIC.get_or_init(|| crate::emit::lower::env_switch_on("LARP_HALF_INDEX"));
+        let dynamic = crate::emit::recipe::switch(&DYNAMIC, "LARP_HALF_INDEX");
         if dynamic && let Some(&Op::Select(_, a, b)) = self.op_of(lane) {
             return self.same_half(a, console, depth - 1) && self.same_half(b, console, depth - 1);
         }
@@ -9139,7 +9139,7 @@ impl Module {
             return;
         }
         static CASTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *CASTS.get_or_init(|| crate::emit::lower::env_switch_on("LARP_INPUT_CASTS")) {
+        if crate::emit::recipe::switch(&CASTS, "LARP_INPUT_CASTS") {
             self.delay_input_casts();
         }
         let mut repl = vec![None; self.insts.len()];
@@ -9178,7 +9178,7 @@ impl Module {
 
     fn bindless_wide() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| crate::emit::lower::env_switch_on("LARP_BINDLESS_WIDE"))
+        crate::emit::recipe::switch(&ON, "LARP_BINDLESS_WIDE")
     }
 
     fn local_heap_values(&mut self) {

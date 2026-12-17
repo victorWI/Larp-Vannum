@@ -7,7 +7,7 @@
 //! (`LARP_HEAP_DIRECT`, where Windows has it) against copies, and the moving shapes of ray
 //! tracing every second frame (`LARP_RT_SPREAD_UPDATES`) against every frame.
 //!
-//! The settings' test (`larp_hle::settings`, F12 in a measuring run) uses the same reports:
+//! The light test (`larp_hle::settings`, F12 in a measuring run) uses the same reports:
 //! while it runs both choices stay as they are set and each report says what was tried.
 //! `scripts/ab_report.py` reads both.
 
@@ -78,7 +78,7 @@ pub(crate) fn report() {
     let tried = TRIED.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let (heap_direct, spread_updates) = state(TURN.fetch_add(1, Relaxed));
     match tried {
-        Some(setting) => tracing::info!(setting, "settings test (F12): the frames of this report ran with"),
+        Some(setting) => tracing::info!(setting, "light test (F12): the frames of this report ran with"),
         None => tracing::info!(
             heap_direct = heap_direct && crate::heapfeed::direct_in_use(),
             spread_updates,

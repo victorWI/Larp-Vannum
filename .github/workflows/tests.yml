@@ -29,6 +29,10 @@ jobs:
       - run: cargo test --locked -p larp-gpu --lib pipeline_progress
       - run: cargo test --locked -p larp-gpu --lib ab_test
       - run: cargo test --locked -p larp-gpu --lib vannum
+      - run: cargo test --locked -p larp-gpu --lib light_program
+      - run: cargo test --locked -p larp-gpu --lib no_switch_of
+      - run: cargo test --locked -p larp-shader --lib
+      - run: cargo test --locked -p larp-shader --test key
       - run: cargo test --locked -p larp-gpu --lib heapfeed
       - run: cargo test --locked -p larp-gpu --lib vendor
       - run: cargo test --locked -p larp-gpu --lib poolheap
