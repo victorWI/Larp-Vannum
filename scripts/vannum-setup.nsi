@@ -92,6 +92,7 @@ Section "Install" SecInstall
   CreateShortCut "$SMPROGRAMS\Vannum\Vannum.lnk" "$INSTDIR\vannum-launcher.exe"
   CreateShortCut "$SMPROGRAMS\Vannum\Vannum - measuring on.lnk" "$INSTDIR\MEASURE-ON.cmd"
   CreateShortCut "$SMPROGRAMS\Vannum\Vannum - measuring off.lnk" "$INSTDIR\MEASURE-OFF.cmd"
+  CreateShortCut "$SMPROGRAMS\Vannum\Vannum - measure LarpCity.lnk" "$INSTDIR\MEASURE-LARPCITY.cmd"
   CreateShortCut "$SMPROGRAMS\Vannum\Vannum - collect logs.lnk" "$INSTDIR\COLLECT-LOGS.cmd"
   CreateShortCut "$SMPROGRAMS\Vannum\Uninstall Vannum.lnk" "$INSTDIR\Uninstall.exe"
   CreateShortCut "$DESKTOP\Vannum.lnk" "$INSTDIR\vannum-launcher.exe"

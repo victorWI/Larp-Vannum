@@ -29,7 +29,16 @@ try {
     if (Test-Path -LiteralPath $logs) {
         foreach ($log in Get-ChildItem -LiteralPath $logs -Filter 'vannum-*.log') { Copy-Clean $log.FullName $log.Name; $found++ }
     }
-    foreach ($name in 'vannum.ini', 'launcher-config.json') {
+    # The LarpCity run of MEASURE-LARPCITY.cmd, to compare with.
+    $said = Join-Path $here 'larpcity-folder.txt'
+    if (Test-Path -LiteralPath $said) {
+        $other = (Get-Content -LiteralPath $said -TotalCount 1).Trim()
+        if ($other) {
+            $play = Join-Path $other 'logs\play.log'
+            if (Test-Path -LiteralPath $play) { Copy-Clean $play 'larpcity-play.log'; $found++ }
+        }
+    }
+    foreach ($name in 'vannum.ini', 'vannum-choices.ini', 'launcher-config.json') {
         $file = Join-Path $here $name
         if (Test-Path -LiteralPath $file) { Copy-Clean $file $name }
     }

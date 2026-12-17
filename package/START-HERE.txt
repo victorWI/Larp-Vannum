@@ -39,7 +39,9 @@ MEASURING WHAT EATS THE FPS
    3. Run COLLECT-LOGS.cmd. It puts vannum-logs.zip on your desktop, without
       your Windows user name. Nothing is uploaded by itself.
    4. Run MEASURE-OFF.cmd before normal play.
-   The installer put these three in the Start menu, under Vannum.
+   To compare with LarpCity: run MEASURE-LARPCITY.cmd, play the same places,
+   close the game, then COLLECT-LOGS.cmd.
+   The installer put these in the Start menu, under Vannum.
 
 UPDATING
    Run the new Vannum-Setup.exe and keep the same folder. Saves, settings and
