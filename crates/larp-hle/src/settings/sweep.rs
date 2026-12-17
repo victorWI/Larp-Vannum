@@ -4,7 +4,8 @@
 //! of them is worth anything in that very place (`scripts/ab_report.py`).
 //!
 //! Nothing is saved: the settings file and the menu keep what they have, and every setting
-//! goes back by itself. What makes the title stop for a moment comes last.
+//! goes back by itself. Settings that make the title reset its frame are left out: the reset
+//! itself changed the frame rate for the rest of the run (`larp_gpu`'s `poolheap`, `Kept`).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -36,19 +37,10 @@ const NOW: &[(&str, f64)] = &[
     ("imposter_quality", 0.0),
     ("world_height_shadow_quality", 0.0),
 ];
-/// With the title's frame reset: two reports each, the first has the stop in it.
-const RESET: &[(&str, f64)] = &[
-    ("global_illumination_quality", 0.0),
-    ("local_shadow_quality", 0.0),
-    ("directional_shadow_quality", 0.0),
-    ("volumetrics_lighting_quality", 0.0),
-];
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Try {
     pub key: &'static str,
     pub value: f64,
-    resets: bool,
 }
 
 /// One state of the title for so many reports.
@@ -61,14 +53,12 @@ struct Phase {
 /// The phases for the settings that are not already at the value tried (`now` says each
 /// one's, `None` if the title has not shown it yet).
 fn phases(now: impl Fn(&str) -> Option<f64>) -> Vec<Phase> {
-    let one = |resets| move |&(key, value): &(&'static str, f64)| Try { key, value, resets };
     // The report that runs when the key is pressed has other frames in it too.
     let mut all = vec![Phase { what: None, reports: 2 }];
-    for what in NOW.iter().map(one(false)).chain(RESET.iter().map(one(true))) {
-        if now(what.key).is_some_and(|v| v != what.value) {
-            let reports = if what.resets { 2 } else { 1 };
-            all.push(Phase { what: Some(what), reports });
-            all.push(Phase { what: None, reports });
+    for &(key, value) in NOW {
+        if now(key).is_some_and(|v| v != value) {
+            all.push(Phase { what: Some(Try { key, value }), reports: 1 });
+            all.push(Phase { what: None, reports: 1 });
         }
     }
     all
@@ -105,7 +95,7 @@ pub(super) fn step(now: impl Fn(&str) -> Option<f64>) -> Option<Change> {
     if ASKED.swap(false, Relaxed) {
         if guard.is_none() {
             let known = |key: &str| now(key).map_or("?".to_owned(), |v| v.to_string());
-            let before: Vec<_> = NOW.iter().chain(RESET).map(|(key, _)| format!("{key}={}", known(key))).collect();
+            let before: Vec<_> = NOW.iter().map(|(key, _)| format!("{key}={}", known(key))).collect();
             let phases = phases(&now);
             tracing::info!(settings = phases.len() / 2, before = before.join(" "), "settings test: starts");
             say(&phases, 0);
@@ -165,11 +155,9 @@ mod settings_test_tests {
     #[test]
     fn each_setting_stands_between_two_phases_as_it_was() {
         let all = phases(|_| Some(2.0));
-        assert_eq!(all.len(), 1 + 2 * (NOW.len() + RESET.len()));
+        assert_eq!(all.len(), 1 + 2 * NOW.len());
         assert!(all.iter().step_by(2).all(|p| p.what.is_none()));
         assert!(all.iter().skip(1).step_by(2).all(|p| p.what.is_some()));
-        let first_reset = all.iter().position(|p| p.what.is_some_and(|t| t.resets)).unwrap();
-        assert!(all[first_reset..].iter().all(|p| p.reports == 2), "the stops come last");
         // What is already there, or not known, is left out.
         assert_eq!(phases(|_| None).len(), 1);
         let low = phases(|key| Some(if key == "lighting_quality" { 0.0 } else { 1.0 }));
@@ -181,13 +169,10 @@ mod settings_test_tests {
     #[test]
     fn every_setting_tried_is_one_of_the_titles_and_takes_effect_in_the_run() {
         use larp_game::settings::{SETTINGS, When};
-        for (list, resets) in [(NOW, false), (RESET, true)] {
-            for (key, value) in list {
-                let def = SETTINGS.iter().find(|d| d.key == *key).unwrap_or_else(|| panic!("{key}"));
-                assert!(def.target.in_block() && def.choices.iter().any(|c| c.value == *value), "{key}");
-                assert_eq!(matches!(def.when, When::Reset), resets, "{key}");
-                assert!(!matches!(def.when, When::Start(_)), "{key}");
-            }
+        for (key, value) in NOW {
+            let def = SETTINGS.iter().find(|d| d.key == *key).unwrap_or_else(|| panic!("{key}"));
+            assert!(def.target.in_block() && def.choices.iter().any(|c| c.value == *value), "{key}");
+            assert!(matches!(def.when, When::Now), "{key}");
         }
     }
 }

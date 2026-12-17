@@ -1,5 +1,8 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **Fixed in 0.5.3 beta**: the game could get about 2.5 times slower after a setting that freezes for a moment (render resolution, light and shadow quality), and stay slow until a restart. The picture's working memory was made a second time and no longer fitted on an 8 GB card. It now goes back into the memory it already had. Picture quality is the same.
+- The settings test (F12 in a measuring run) no longer touches the settings that freeze the game.
+- The log shows how much of the game's graphics memory lies outside the card.
 - **New in 0.5.2 beta**:
   - Small updates are written straight into video memory, with no copies to wait for. This needs a Windows 11 newer than 23H2 and Smart Access Memory on. Without them nothing changes.
   - Settings test: in a measuring run, stand still in a slow place and press **F12**. For about five minutes the game turns its own quality settings down one by one and back up, so the log shows which one is worth anything there. Nothing is saved. F12 again stops it.

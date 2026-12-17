@@ -667,6 +667,8 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         pc_commit_free_mb,
         free_in_layer_heaps_mb = free,
         card_mb = mb(f.used),
+        // What of ours lies in the PC's memory, with what Windows moved off the card in it.
+        shared_mb = crate::host::host().and_then(|h| h.video_memory()).map(|[.., shared]| mb(shared)),
         budget_mb = mb(f.budget),
         target_mb = mb(f.target()),
         budget_samples = interval.samples,
