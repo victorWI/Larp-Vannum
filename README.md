@@ -33,7 +33,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 | **First-run settings** taken from what runs steadily on this PC | `package/vannum-settings.ini` | New |
 | **Own launcher**: own look, name, icon and data folder; never replaces itself with a VODKA release | `launcher/` (look: `src/vannum.css`, `src/brand.ts`) | New |
 | **Installer** and a release for every new `VANNUM_VERSION` | `scripts/vannum-setup.nsi`, `.github/workflows/build.yml` | New |
-| **More RAM for unpacked game data**: 3 GB instead of 512 MB | `package/vannum.ini` (`LARP_INFLATE_CACHE_MB`) | Not yet tried in the game |
+| **More RAM for unpacked game data**: 1 GB instead of 512 MB | `package/vannum.ini` (`LARP_INFLATE_CACHE_MB`) | Not yet tried in the game |
 | **Americas Launcher**: can be linked as a custom runner | `scripts/package-vannum.ps1` | New |
 
 ## Plan
