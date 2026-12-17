@@ -26,6 +26,7 @@
 //! at the launch by its environment variable and is in neither the file nor
 //! the menu (`larp_game::settings::Setting::at_launch`).
 
+mod autodetail;
 mod file;
 mod menu;
 
@@ -318,6 +319,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
 /// The frame cap the title runs at, for the performance advisor's
 /// `FPS cap` limiter (`frame_rate`: ours, else the title's own; 0 none).
 fn note_frame_cap(fps: Option<f64>) {
+    autodetail::note_cap(fps.map_or(0, |v| v.round() as u32));
     larp_gpu::overlay::advisor::note_frame_cap(fps.map(|v| v.round() as u32));
 }
 
@@ -945,9 +947,11 @@ fn is_draw_scale_controlled(key: &str) -> bool {
 }
 
 fn draw_scale_value(opts: &[Opt]) -> Option<f64> {
-    opts.iter()
-        .find(|o| o.def.target == Target::DrawScale)
-        .and_then(Opt::written)
+    autodetail::scaled(
+        opts.iter()
+            .find(|o| o.def.target == Target::DrawScale)
+            .and_then(Opt::written),
+    )
 }
 
 /// Scales un-overridden draw-distance fields (`lod_scale`, `grass_lod`,
@@ -1296,7 +1300,8 @@ pub unsafe fn asking(manager: usize) {
         // SAFETY: the caller's.
         unsafe { hdr_step(manager) };
     }
-    if !QUEUED.load(Ordering::Acquire) {
+    let detail_waits = autodetail::frame();
+    if !QUEUED.load(Ordering::Acquire) && !detail_waits {
         return;
     }
     #[cfg(feature = "diagnostics")]
@@ -1324,7 +1329,10 @@ pub unsafe fn asking(manager: usize) {
     };
     let mut given = Vec::new();
     let mut live_frame_rate = None;
-    let mut recalc_draw_scale = false;
+    let mut recalc_draw_scale = autodetail::take_due();
+    if recalc_draw_scale {
+        given.push("draw_scale (auto detail)".to_owned());
+    }
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;

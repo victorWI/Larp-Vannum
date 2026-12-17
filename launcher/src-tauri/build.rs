@@ -6,8 +6,12 @@ include!("../../crates/larp-gpu/src/retired_shaders.rs");
 fn emit_vannum_version() {
     let file = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../VANNUM_VERSION");
     println!("cargo:rerun-if-changed={}", file.display());
-    let version = fs::read_to_string(file).expect("VANNUM_VERSION");
-    println!("cargo:rustc-env=VANNUM_VERSION={}", version.trim());
+    let version = fs::read_to_string(&file).expect("VANNUM_VERSION");
+    // "beta" or nothing: shown behind the number.
+    let channel = file.with_file_name("VANNUM_CHANNEL");
+    println!("cargo:rerun-if-changed={}", channel.display());
+    let channel = fs::read_to_string(channel).unwrap_or_default();
+    println!("cargo:rustc-env=VANNUM_VERSION={}", format!("{} {}", version.trim(), channel.trim()).trim());
 }
 
 fn emit_shipped_shaders() {

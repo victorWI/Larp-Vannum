@@ -34,6 +34,9 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 | **Own launcher**: own look, name, icon and data folder; never replaces itself with a VODKA release | `launcher/` (look: `src/vannum.css`, `src/brand.ts`) | New |
 | **Uploads in line**: the frame's small copies go on the graphics queue, so it no longer waits for a copy queue (`LARP_UPLOADS_IN_LINE`) | `crates/larp-gpu/src/host.rs`, `queues.rs` | Aims at 3.9 ms of a 32.7 ms frame measured idle here. Not yet tried in the game |
 | **No ray tracing before its scene exists**: the first world frames trace nothing until the card has finished the first scene builds, against a GPU hang on RX 6000 | `crates/larp-gpu/src/rt.rs` (`FirstTops`) | New, seen twice on this PC before it |
+| **Automatic draw distance**: goes down in steps under 30 fps and comes back with room to spare (`LARP_AUTO_DETAIL`) | `crates/larp-hle/src/settings/autodetail.rs` | Beta. Not the render resolution: one change of that stood still for 2.3 s here |
+| **Spread ray tracing updates**: skinned shapes are updated every second frame, half each frame (`LARP_RT_SPREAD_UPDATES`) | `crates/larp-gpu/src/rtspread.rs` | Beta. Not updating the top level in place: D3D12 forbids it when the list of objects changes, and RDNA 2 hangs on a broken one |
+| **Tiled memory sharing** on Radeon (`LARP_ALIAS_TILED`), VODKA's own, off there by default | `package/vannum.ini` | Beta |
 | **Installer** and a release for every new `VANNUM_VERSION` | `scripts/vannum-setup.nsi`, `.github/workflows/build.yml` | New |
 | **More RAM for unpacked game data**: 1 GB instead of 512 MB | `package/vannum.ini` (`LARP_INFLATE_CACHE_MB`) | Not yet tried in the game |
 | **Americas Launcher**: can be linked as a custom runner | `scripts/package-vannum.ps1` | New |
@@ -41,7 +44,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 ## Plan
 
 1. Measure: the same 20-minute route with LarpCity, VODKA and Vannum.
-2. Try tiled memory sharing on the RX 6650 XT (`LARP_ALIAS_TILED` in `vannum.ini`).
+2. Bounced light in busy places: `IrradianceCache_Shade` (`a53a7977fe762268`) goes from 1 to 11 ms a frame in the city and at the beach, with `2fe078146e7045ff` behind it from 0.4 to 5.5. The five slowest seconds of a nine minute drive (17 fps) are these two.
 3. Bring over from [vodka-rdna](https://github.com/VGLALALA/vodka-rdna): the clean-up after a paging stall, and the smarter texture trimming.
 4. Cheaper ray tracing: use the game's own 1/4 and 1/8 ray shadow shaders, then shorter light and reflection rays.
 

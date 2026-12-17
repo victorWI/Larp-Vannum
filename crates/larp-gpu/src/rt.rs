@@ -3617,6 +3617,10 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
             } else {
                 None
             };
+            if standing.is_some() && !job.top && job.posts.is_empty() && crate::rtspread::leaves(dest) {
+                continue;
+            }
+            crate::rtspread::note(job.top, standing.is_some(), job.count);
             let (need, what) = match standing {
                 Some(size) => (size, "an update"),
                 None if job.flags & PERFORM_UPDATE != 0 => (job.info.ResultDataMaxSizeInBytes, "a rebuilt structure"),
@@ -5860,6 +5864,14 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             }) {
                 l4.ResourceBarrier(&build_barriers(&build_resources, scratch.as_ref(), title_scratch));
             }
+            // Their own names in the card's times (no command without LARP_CARD_TIMES).
+            crate::cardzones::own(l, if jobs[*k].top {
+                "layer: ray-tracing top levels"
+            } else if desc.SourceAccelerationStructureData != 0 {
+                "layer: ray-tracing structure updates"
+            } else {
+                "layer: ray-tracing structure builds"
+            });
             let info = slot.filter(|s| s.query).map(|s| D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC {
                 DestBuffer: post_gpu + 8 * u64::from(s.index),
                 InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE,

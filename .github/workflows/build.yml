@@ -123,6 +123,7 @@ jobs:
             dist/larp-vannum-win64.zip
             dist/larp-vannum-SHA256.txt
             VANNUM_VERSION
+            VANNUM_CHANNEL
             package/RELEASE-NOTES.md
           if-no-files-found: error
           retention-days: 7
@@ -134,7 +135,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # A new VANNUM_VERSION makes a new release, which the README's download link always points to.
+  # A new VANNUM_VERSION makes a new release. The README's download link points to the newest that is not a beta.
   release:
     needs: build
     if: github.ref == 'refs/heads/main'
@@ -155,6 +156,10 @@ jobs:
             echo "v$version is already released"
             exit 0
           fi
-          gh release create "v$version" --target "$GITHUB_SHA" --title "Vannum $version" \
+          # A beta is not what the README's link downloads, so the last good version stays there.
+          channel=$(tr -d '[:space:]' < VANNUM_CHANNEL)
+          beta=""
+          if [ "$channel" = beta ]; then beta="--prerelease"; fi
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Vannum $version${channel:+ $channel}" $beta \
             --notes-file package/RELEASE-NOTES.md \
             dist/Vannum-Setup.exe dist/larp-vannum-win64.zip dist/larp-vannum-SHA256.txt
