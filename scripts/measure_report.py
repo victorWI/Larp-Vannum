@@ -67,7 +67,8 @@ def main():
     args.add_argument("--to", dest="last", type=float, default=1e9)
     args = args.parse_args()
     samples = [s for s in read(args.log) if args.first <= s["minute"] <= args.last]
-    world = [s for s in samples if s["draws"] >= 1000]
+    # Reports that mix gameplay with a menu or loading screen would hide the cost.
+    world = [s for s in samples if s["draws"] >= 1000 and s["graphics"] > 0.6 * 1000 / s["fps"]]
     if not world:
         raise SystemExit(f"No measured frames in the world ({len(samples)} reports in all). Was measuring on?")
     frames = sum(s["frames"] for s in world)
@@ -78,6 +79,9 @@ def main():
     by_group, by_name = collections.Counter(), collections.Counter()
     for s in world:
         for name, ms, _ in s["work"]:
+            # "between lists" holds the whole; the ones with a reason are parts of it.
+            if name.startswith("between lists:"):
+                continue
             by_group[group(name)] += ms * s["frames"] / frames
             by_name[name] += ms * s["frames"] / frames
     print(f"{'ms':>6} {'part':>5}  what")
