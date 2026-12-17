@@ -732,6 +732,11 @@ fn act_on_controls(s: &mut State, act: u32) {
         return;
     }
 
+    keep_in_view(s);
+}
+
+/// The page's list moves as far as the row under the cursor needs.
+fn keep_in_view(s: &mut State) {
     let page = s.menu.page;
     let at = s.menu.cursor[page];
     let top = &mut s.menu.top[page];
@@ -752,8 +757,10 @@ fn act_on_vannum(s: &mut State, act: u32) {
     s.menu.note = None;
     if act & UP != 0 {
         s.menu.cursor[VANNUM_PAGE] = (at + VANNUM_ROWS - 1) % VANNUM_ROWS;
+        keep_in_view(s);
     } else if act & DOWN != 0 {
         s.menu.cursor[VANNUM_PAGE] = (at + 1) % VANNUM_ROWS;
+        keep_in_view(s);
     } else if act & PREV_PAGE != 0 {
         s.menu.page = VANNUM_PAGE - 1;
     } else if act & NEXT_PAGE != 0 {
@@ -790,29 +797,15 @@ fn act_on_vannum(s: &mut State, act: u32) {
     }
 }
 
-/// The rows on the screen with the cursor at `at`: from the first, or so many that `at` is last.
-fn vannum_rows_at(at: usize) -> std::ops::Range<usize> {
-    let top = (at + 1).saturating_sub(VISIBLE);
-    top..top + VISIBLE
-}
-
-#[test]
-fn every_row_of_the_vannum_page_can_be_seen() {
-    for at in 0..VANNUM_ROWS {
-        let rows = vannum_rows_at(at);
-        assert!(rows.contains(&at) && rows.len() == VISIBLE, "{at}");
-    }
-    assert_eq!(vannum_rows_at(0).start, 0);
-}
-
 fn show_vannum(s: &State) {
     let at = s.menu.cursor[VANNUM_PAGE].min(VANNUM_ROWS - 1);
     let mut rows = vec![title_bar(VANNUM_PAGE), rule()];
     let mut status = (String::new(), Tone::Dim);
-    for slot in vannum_rows_at(at) {
+    let top = s.menu.top[VANNUM_PAGE];
+    for slot in top..top + VISIBLE {
         let selected = slot == at;
         let tone = if selected { Tone::Heading } else { Tone::Text };
-        let spans = if let Some(switch) = vannum::SWITCHES.get(slot) {
+        let mut spans = if let Some(switch) = vannum::SWITCHES.get(slot) {
             let standing = vannum::standing(slot);
             let mut spans = vec![
                 span(LABEL_AT, switch.label, tone),
@@ -834,6 +827,7 @@ fn show_vannum(s: &State) {
         } else {
             Vec::new()
         };
+        spans.extend(scroll_mark(slot - top, top, VANNUM_ROWS));
         rows.push(row(if selected { Band::Selected } else { Band::Plain }, spans));
     }
     if let Some(note) = &s.menu.note {
@@ -897,14 +891,7 @@ fn act_on(s: &mut State, act: u32) {
         close(s);
         return;
     }
-    let page = s.menu.page;
-    let at = s.menu.cursor[page];
-    let top = &mut s.menu.top[page];
-    if at < *top {
-        *top = at;
-    } else if at >= *top + VISIBLE {
-        *top = at + 1 - VISIBLE;
-    }
+    keep_in_view(s);
 }
 
 /// The file's value of option `o` becomes `to`: written to the file at
@@ -1419,6 +1406,7 @@ mod tests {
         assert_eq!(s.menu.page, VANNUM_PAGE);
         act_on(&mut s, UP);
         assert_eq!(s.menu.cursor[VANNUM_PAGE], VANNUM_ROWS - 1);
+        assert_eq!(s.menu.top[VANNUM_PAGE], VANNUM_ROWS.saturating_sub(VISIBLE));
         show_vannum(&s);
         act_on(&mut s, NEXT_PAGE);
         assert_eq!(s.menu.page, 0);
