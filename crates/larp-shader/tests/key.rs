@@ -480,6 +480,9 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
         "ON",
         EnvCache("LARP_WATER_TAPS"),
     ),
+    ("emit/recipe.rs", "tls", "PASSES", ThreadScope),
+    ("emit/recipe.rs", "tls", "PROFILE", ThreadScope),
+    ("emit/recipe.rs", "tls", "PLAIN", ThreadScope),
     ("emit/by_hash.rs", "tls", "CURRENT", ThreadScope),
     ("emit/by_hash.rs", "tls", "HASH", ThreadScope),
     (
