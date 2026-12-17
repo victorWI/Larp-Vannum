@@ -1161,6 +1161,9 @@ fn hand_out(
     };
     let quad = OnceLock::new();
     let light = sorts::place(&shaders);
+    if let Some(place) = light {
+        sorts::created(place, &shaders[0]);
+    }
     let pipeline = Box::new(Pipeline {
         object: Object::new(&FUNCTIONS),
         packet: [0; 8],

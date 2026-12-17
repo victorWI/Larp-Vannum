@@ -30,12 +30,16 @@ fn turns(made: &[usize]) -> Vec<usize> {
     all
 }
 
+const BUILDING: &str = "One or two minutes. Stand still. F12 stops it.";
+
 struct Test {
     /// Empty while the sorts are being made.
     turns: Vec<usize>,
     at: usize,
     /// Reports there were when this turn began.
     from: u32,
+    /// The part made, as last shown.
+    built: f32,
 }
 
 static ASKED: AtomicBool = AtomicBool::new(false);
@@ -58,14 +62,21 @@ pub(super) fn step() {
         vannum::want_light_sorts();
         tracing::info!("light test (F12): starts");
         abtest::tries(Some("making".to_owned()));
-        overlay::show_test("Building the light programs.", "This takes a moment. Stand still. F12 stops it.", 0.0);
-        *guard = Some(Test { turns: Vec::new(), at: 0, from: reports });
+        overlay::show_test("Building the programs to test.", BUILDING, 0.0);
+        *guard = Some(Test { turns: Vec::new(), at: 0, from: reports, built: 0.0 });
         return;
     }
     let Some(test) = guard.as_mut() else { return };
     if test.turns.is_empty() {
         let made: Option<Vec<usize>> = (0..vannum::light_sorts().len()).map(vannum::light_sort_made).collect();
-        let Some(made) = made else { return };
+        let Some(made) = made else {
+            let done = vannum::light_sorts_progress();
+            if done != test.built {
+                test.built = done;
+                overlay::show_test("Building the programs to test.", BUILDING, done);
+            }
+            return;
+        };
         test.turns = turns(&made);
         test.from = reports;
         tracing::info!(?made, turns = test.turns.len(), "light test (F12): made, the turns begin");

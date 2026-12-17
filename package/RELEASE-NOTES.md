@@ -1,5 +1,9 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.6 beta**: the dips in streets with many lamps are solved. Measured on the same spot, three times out of three: **35 fps in place of 23**. The programs of bounced light took 18 ms a frame and now take 1.
+  - It is on by itself. F10 > Vannum > **Light programs** switches back to VODKA's, to compare the picture.
+  - LarpCity's way to build them turned out slower on this card and is gone from the menu.
+  - **F12** in a measuring run now tests the other heavy programs too, and its bar shows how far the building is.
 - **New in 0.5.5 beta**: the dips in streets with many lamps. Measured on the same street at the same time of day, five programs of bounced light took 27 ms a frame here, and everything else was as fast as always. They are now built the way LarpCity builds them.
   - F10 > Vannum > **Light programs** switches between five ways to build them while you play. Open F9 and watch the fps. After a new pick it takes a few seconds until it is built.
   - In a measuring run, **F12** tries all of them by itself in about two minutes while you stand still. It replaces the settings test, which found nothing.

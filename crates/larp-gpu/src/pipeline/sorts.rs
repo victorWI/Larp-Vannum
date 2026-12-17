@@ -1,39 +1,50 @@
-//! Larp-Vannum: the programs of bounced light in more than one translation, switched while the
-//! title runs ("Light programs" on the F10 page "Vannum", `LARP_LIGHT_PROGRAMS`).
+//! Larp-Vannum: heavy compute programs in more than one translation, switched while the title
+//! runs ("Light programs" on the F10 page "Vannum", `LARP_LIGHT_PROGRAMS`).
 //!
-//! On an RX 6650 XT five compute programs took 3 ms a frame in one street and 27 ms in another
-//! with many lamps, while LarpCity 1.3.1 ran the same street at 36 ms a frame and a higher
-//! render size against 56 here. The title's settings were the same, the rest of the frame cost
-//! the same as elsewhere. What differs between the two is how the programs are translated:
-//! LarpCity cleans them up with a few passes, VODKA with many more that keep values alive over
-//! the program's long light loops.
+//! On an RX 6650 XT five programs of bounced light took 3 ms a frame in one street and 18 to
+//! 27 ms in others with many lamps. VODKA's clean-up passes make handles, loads and what loops
+//! share once and early, and keep them alive over the programs' long light loops. With the
+//! profile that makes everything where it is used ("aggressive") the five took 1.1 ms in place
+//! of 18 on the same spot, three times out of three, and the frame 29 ms in place of 44.
+//! LarpCity's few passes took 21 ms, waves of 32 lanes 19: it is what stays in registers. That
+//! the card ran out of them and put them in memory fits the jump, and is not proven.
 //!
-//! The pipelines of a sort are made on a thread of their own when it is first picked, and the
-//! usual ones run until then. A dispatch asks once which one it runs with and is bound by that one's own
-//! layout, so a switch between two dispatches is like the title binding another pipeline.
+//! The pipelines of a sort are made on threads of their own as the title makes the usual ones,
+//! or when it is first picked, and the usual ones run until then. A dispatch asks once which one it runs with and is bound by that
+//! one's own layout, so a switch between two dispatches is like the title binding another
+//! pipeline.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
-use larp_shader::emit::recipe::{LARPCITY_PASSES, Recipe, translate_as};
+use larp_shader::emit::recipe::{Recipe, translate_as};
 
 use super::host::HostPipeline;
 use super::{Shader, Translated, native_half};
 
-const USUAL: Recipe = Recipe { passes: None, profile: None, plain: false, unpromoted: false, wave32: false };
+const fn profile(name: &'static str) -> Recipe {
+    Recipe { passes: None, profile: Some(name), plain: false, unpromoted: false, wave32: false }
+}
 
-/// What the variable and the menu call each, and how it is translated. The first is the run's own.
-pub(crate) const SORTS: [(&str, Recipe); 5] = [
-    ("vodka", USUAL),
-    ("larpcity", Recipe { passes: Some(LARPCITY_PASSES), profile: Some("standard"), plain: true, unpromoted: true, ..USUAL }),
-    ("light", Recipe { profile: Some("aggressive"), ..USUAL }),
-    ("small", Recipe { wave32: true, ..USUAL }),
-    ("small-larpcity", Recipe { wave32: true, passes: Some(LARPCITY_PASSES), profile: Some("standard"), plain: true, unpromoted: true }),
+/// What the variable, the menu and the log call each, and how it is translated. The first is
+/// the run's own; the menu has the first two.
+pub(crate) const SORTS: [(&str, Recipe); 3] = [
+    ("vodka", Recipe { passes: None, profile: None, plain: false, unpromoted: false, wave32: false }),
+    ("light", profile("aggressive")),
+    ("balanced", profile("balanced")),
 ];
 
-/// `IrradianceCache_Shade` and the four that go up and down with it.
-const PROGRAMS: [&str; 5] =
-    ["a53a7977fe762268", "2fe078146e7045ff", "5a51983c7d66607b", "b80cd30e37e3fa05", "ba8d7e9186d13c60"];
+/// The first [`PROVEN`] follow the player's pick: `IrradianceCache_Shade`, the four that go up
+/// and down with it, and `IrradianceCache_ShadeSecondary`, the same code at other offsets. The
+/// others are the heaviest of the rest with no replacement of their own, for the light test
+/// alone until it says what they gain.
+const PROGRAMS: [&str; 16] = [
+    "a53a7977fe762268", "2fe078146e7045ff", "5a51983c7d66607b", "b80cd30e37e3fa05", "ba8d7e9186d13c60",
+    "be14e72d86362031",
+    "39f0e9aeb156a61c", "915ed81ea580a276", "8a7b68076089f7a8", "8bbcbda6008eaa37", "fd46520032208bed",
+    "8cb27ccf2d50c606", "f8425d3c03df62a0", "4fb416369fc50b6e", "a5dcdb5ab74beaeb", "0a5d4f9047b3dce4",
+];
+const PROVEN: usize = 6;
 
 /// The place of a pipeline's program among [`PROGRAMS`], asked once as the title makes it.
 pub(super) fn place(shaders: &[Arc<Shader>]) -> Option<u8> {
@@ -85,9 +96,10 @@ pub(crate) fn hold(at: Option<usize>) {
     HELD.store(at.map_or(0, |at| at + 1), Relaxed);
 }
 
-fn now() -> usize {
+fn now(place: usize) -> usize {
     match HELD.load(Relaxed) {
-        0 => chosen(),
+        0 if place < PROVEN => chosen(),
+        0 => 0,
         held => held - 1,
     }
 }
@@ -98,14 +110,28 @@ static WANTED: AtomicUsize = AtomicUsize::new(0);
 
 /// Has every sort made, for the light test.
 pub(crate) fn want_all() {
-    want((1 << SORTS.len()) - 1);
+    want(ALL);
 }
+const ALL: usize = (1 << SORTS.len()) - 1;
 
 fn want(bits: usize) {
     if WANTED.load(Relaxed) & bits != bits {
         WANTED.fetch_or(bits, Relaxed);
         worker();
     }
+}
+
+/// How far the making of all that is wanted is, 0 to 1.
+pub(crate) fn progress() -> f32 {
+    let wanted = WANTED.load(Relaxed);
+    let (mut done, mut all) = (0, 0);
+    for place in (0..PROGRAMS.len()).filter(|&p| USED[p].get().is_some()) {
+        for at in (1..SORTS.len()).filter(|at| wanted & (1 << at) != 0) {
+            all += 1;
+            done += usize::from(MADE[place][at].0.get().is_some());
+        }
+    }
+    if all == 0 { 0.0 } else { done as f32 / all as f32 }
 }
 
 /// Whether sort `at` is there for the programs the title runs: `None` while some are still
@@ -118,13 +144,23 @@ pub(crate) fn made(at: usize) -> Option<usize> {
     Some(n)
 }
 
+/// The title makes a pipeline of the program at `place`, long before the world is there: the
+/// player's pick of it is made from now on.
+pub(super) fn created(place: u8, shader: &Arc<Shader>) {
+    let place = usize::from(place);
+    if place < PROVEN && chosen() != 0 {
+        let _ = USED[place].set(Arc::clone(shader));
+        want(1 << chosen());
+    }
+}
+
 /// The pipeline a dispatch of the program at `place` runs with, for its `usual` one.
 pub(super) fn picked<'a>(place: u8, shader: &Arc<Shader>, usual: &'a HostPipeline) -> &'a HostPipeline {
     let place = usize::from(place);
     if USED[place].get().is_none() {
         let _ = USED[place].set(Arc::clone(shader));
     }
-    let at = now();
+    let at = now(place);
     if at == 0 {
         return usual;
     }
@@ -137,34 +173,48 @@ pub(super) fn picked<'a>(place: u8, shader: &Arc<Shader>, usual: &'a HostPipelin
     }
 }
 
-/// The one thread that makes them, begun at the first want.
+/// Begun at the first want: so many threads make them, the player's pick before the rest.
+const WORKERS: usize = 3;
+
 fn worker() {
     static RUNS: AtomicBool = AtomicBool::new(false);
     if RUNS.swap(true, Relaxed) {
         return;
     }
-    let thread = std::thread::Builder::new().name("vannum-light".into()).stack_size(64 << 20).spawn(|| {
-        loop {
-            let wanted = WANTED.load(Relaxed);
-            let next = (1..SORTS.len()).filter(|at| wanted & (1 << at) != 0).find_map(|at| {
-                let place = (0..PROGRAMS.len()).find(|&p| USED[p].get().is_some() && MADE[p][at].0.get().is_none())?;
-                Some((place, at))
+    for n in 0..WORKERS {
+        let thread =
+            std::thread::Builder::new().name(format!("vannum-light-{n}")).stack_size(64 << 20).spawn(|| {
+                loop {
+                    make_next();
+                }
             });
-            let Some((place, at)) = next else {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                continue;
-            };
-            let shader = USED[place].get().expect("looked at above");
-            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(shader, at))).unwrap_or_else(|_| {
-                tracing::warn!(hash = %shader.hash, sort = SORTS[at].0, "light programs: the translator stopped");
-                None
-            });
-            let _ = MADE[place][at].0.set(made);
+        if let Err(e) = thread {
+            tracing::warn!(error = %e, "light programs: no thread to make them, the usual ones run");
         }
-    });
-    if let Err(e) = thread {
-        tracing::warn!(error = %e, "light programs: no thread to make them, the usual ones run");
     }
+}
+
+fn make_next() {
+    static TAKEN: [[AtomicBool; SORTS.len()]; PROGRAMS.len()] =
+        [const { [const { AtomicBool::new(false) }; SORTS.len()] }; PROGRAMS.len()];
+    let wanted = WANTED.load(Relaxed);
+    let next = (1..SORTS.len()).filter(|at| wanted & (1 << at) != 0).find_map(|at| {
+        let place = (0..PROGRAMS.len()).find(|&p| {
+            // Out of the test only what the pick is for.
+            (p < PROVEN || wanted == ALL) && USED[p].get().is_some() && !TAKEN[p][at].swap(true, Relaxed)
+        })?;
+        Some((place, at))
+    });
+    let Some((place, at)) = next else {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        return;
+    };
+    let shader = USED[place].get().expect("looked at above");
+    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(shader, at))).unwrap_or_else(|_| {
+        tracing::warn!(hash = %shader.hash, sort = SORTS[at].0, "light programs: the translator stopped");
+        None
+    });
+    let _ = MADE[place][at].0.set(made);
 }
 
 /// `shader` by sort `at`, as a host pipeline with a layout of its own.
@@ -224,8 +274,9 @@ mod light_program_tests {
             assert_eq!(sort_of(name), Some(i));
             assert!(SORTS[..i].iter().all(|(n, r)| n != name && r != recipe), "{name}");
         }
-        assert_eq!(sort_of(" LarpCity "), Some(1));
+        assert_eq!(sort_of(" Light "), Some(1));
         assert_eq!(sort_of("nothing"), None);
+        assert!((1..PROGRAMS.len()).all(|i| !PROGRAMS[..i].contains(&PROGRAMS[i])));
         assert!(PROGRAMS.iter().all(|p| p.len() == 16 && u64::from_str_radix(p, 16).is_ok()));
     }
 }

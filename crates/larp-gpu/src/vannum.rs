@@ -43,14 +43,8 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         key: "LARP_LIGHT_PROGRAMS",
         label: "Light programs",
-        about: "How the five programs of bounced light are built. Try them in a street with many lamps, with F9 open.",
-        choices: &[
-            ("vodka", "VODKA"),
-            ("larpcity", "LarpCity style"),
-            ("light", "lighter"),
-            ("small", "small groups"),
-            ("small-larpcity", "small, LarpCity"),
-        ],
+        about: "How the programs of bounced light are built. Lighter gave 35 fps instead of 23 in a street with many lamps.",
+        choices: &[("vodka", "VODKA"), ("light", "lighter")],
         unset: "vodka",
         live: true,
     },
@@ -280,6 +274,11 @@ pub fn want_light_sorts() {
 /// How many programs have sort `at`; `None` while they are being made.
 pub fn light_sort_made(at: usize) -> Option<usize> {
     crate::pipeline::sorts::made(at)
+}
+
+/// How far the making is, 0 to 1.
+pub fn light_sorts_progress() -> f32 {
+    crate::pipeline::sorts::progress()
 }
 
 /// The test's own in place of the player's pick; `None`: the pick again.

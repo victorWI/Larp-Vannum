@@ -16,7 +16,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 ## Tuning: what to send
 
 1. Start menu → **Vannum - measuring on**.
-2. Play normally for at least 30 minutes. Then stand still for one minute in each of these, in this order: a busy street by day, a quiet place outdoors, a street with lamps at night, inside a building. Then drive fast for two minutes, and close the game. For a slow place, stand still there and press **F12**: the light test takes about two minutes.
+2. Play normally for at least 30 minutes. Then stand still for one minute in each of these, in this order: a busy street by day, a quiet place outdoors, a street with lamps at night, inside a building. Then drive fast for two minutes, and close the game. For a slow place, stand still there and press **F12**: the light test takes about four minutes.
 3. Start menu → **Vannum - collect logs**. Send `vannum-logs.zip` from the desktop. It holds no Windows user name and nothing is uploaded by itself.
 4. Start menu → **Vannum - measuring off**.
 
@@ -48,7 +48,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 ## Plan
 
 1. Measure: the same 20-minute route with LarpCity, VODKA and Vannum.
-2. Bounced light: in some streets `IrradianceCache_Shade` (`a53a7977fe762268`) goes from 0.5 to 25 ms a frame, with `2fe078146e7045ff` behind it, and three passes of fixed cost over the whole picture come on at the same moment (`5a51983c7d66607b`, `b80cd30e37e3fa05`, `ba8d7e9186d13c60`, 4.5 ms together). The number of light points stays the same (`IntegrateIrradianceSH` does not move), so each point costs ten times more. It comes and goes within seconds while driving: a kind of place, not time, and no leak. The settings test should say which of the title's settings governs it.
+2. Bounced light: solved in 0.5.6. `IrradianceCache_Shade` and the four that go with it took 18 ms a frame in a street with many lamps and take 1.1 ms built with less kept in registers (`LARP_LIGHT_PROGRAMS`). Open: which other heavy programs gain, which F12 in a measuring run tests.
 3. Bring over from [vodka-rdna](https://github.com/VGLALALA/vodka-rdna): the clean-up after a paging stall, and the smarter texture trimming.
 4. Cheaper ray tracing: use the game's own 1/4 and 1/8 ray shadow shaders, then shorter light and reflection rays.
 
