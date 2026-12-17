@@ -64,7 +64,7 @@ jobs:
           foreach ($folder in 'data', 'cache') {
             if (-not $out.Contains((Join-Path $root $folder))) { throw "The $folder folder beside the program is not used" }
           }
-          if (-not $out.Contains('card_budget=7000')) { throw 'vannum.ini was not read' }
+          if (-not $out.Contains('card_budget=7200')) { throw 'vannum.ini was not read' }
           Get-ChildItem $root | Format-Table Name, Length
           Write-Host "Shaders: $((Get-ChildItem "$root\shader-replace" -File).Count)"
       - uses: actions/upload-artifact@v4

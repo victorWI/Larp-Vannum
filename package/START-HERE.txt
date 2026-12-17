@@ -10,8 +10,9 @@ A. WITH THE VANNUM LAUNCHER
 
 B. WITH AMERICAS LAUNCHER
    Do A once first, so the runtime files are here.
-   1. Launch page: Add Custom Runner, and name it Vannum.
-   2. Choose to use a copy you already have, and pick this folder.
+   1. Launch page: Add Custom Runner. Name it Vannum and paste
+      https://github.com/victorWI/Larp-Vannum
+   2. Under "Already have it?", pick this folder. Do not press Build.
       (It starts victory.exe, which is the same program as vodka.exe.)
    3. Choose Xbox Series S and press Launch Game.
 

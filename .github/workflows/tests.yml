@@ -16,4 +16,7 @@ jobs:
           persist-credentials: false
       - run: cargo test --locked -p larp preset
       - run: cargo test --locked -p larp-gpu --lib cardmem
+      - run: cargo test --locked -p larp-gpu --lib pager
+      - run: cargo test --locked -p larp-gpu --lib residency_priority
+      - run: cargo test --locked -p larp-gpu --lib the_environment_leaves_out_runtime_knobs
       - run: cargo test --locked -p larp-hle --lib first_run_choices

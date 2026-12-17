@@ -8,6 +8,8 @@ It needs your own copy of the game. This repository holds no game files.
 
 | Change | Where | State |
 |---|---|---|
+| **Steady texture pool**: streamed textures are held at one limit for the whole run, as LarpCity does, instead of growing until the card is full (`LARP_STREAM_STEADY`) | `crates/larp-gpu/src/pager.rs`, `cardmem.rs` | Not yet tried in the game |
+| **Video memory priorities**: Windows is told what to move out first and last. LarpCity's idea, taken from vodka-rdna (`LARP_RESIDENCY_PRIORITY`) | `crates/larp-gpu/src/residency_priority.rs` | Not yet tried in the game |
 | **F12 reload key**: empties cached textures and streams them again without a restart | `crates/larp-gpu/src/cardmem.rs`, `mips.rs`, `host.rs`, `larp-hle/.../gameinput.rs` | Logic tested, not yet tried in the game |
 | **Preset file** `vannum.ini`, read by the program itself, so it works from any launcher | `apps/larp/src/preset.rs` | New |
 | **First-run settings** taken from what runs steadily on this PC | `package/vannum-settings.ini` | New |
@@ -27,6 +29,6 @@ Every push builds a Windows version: **Actions → Build Windows → newest run 
 
 ## Credits and license
 
-Built on VODKA by skuza and its contributors, which is built on larp and LarpCity. The full history of who made what is in [CHANGELOG.md](CHANGELOG.md) and in the source comments. [VODKA's own README](docs/VODKA-README.md) is kept.
+Built on VODKA by skuza and its contributors, which is built on larp and LarpCity. Memory work from LarpCity, jaxe and vodka-rdna (VGLALALA) is named where it is used. The full history of who made what is in [CHANGELOG.md](CHANGELOG.md) and in the source comments. [VODKA's own README](docs/VODKA-README.md) is kept.
 
 GPL-3.0-or-later, like everything it is built on. Anyone who is given a build must also be able to get this source.
