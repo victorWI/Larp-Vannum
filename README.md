@@ -10,6 +10,8 @@ It needs your own copy of the game. This repository holds no game files.
 |---|---|---|
 | **Steady texture pool**: streamed textures are held at one limit for the whole run, as LarpCity does, instead of growing until the card is full (`LARP_STREAM_STEADY`) | `crates/larp-gpu/src/pager.rs`, `cardmem.rs` | Not yet tried in the game |
 | **Video memory priorities**: Windows is told what to move out first and last. LarpCity's idea, taken from vodka-rdna (`LARP_RESIDENCY_PRIORITY`) | `crates/larp-gpu/src/residency_priority.rs` | Not yet tried in the game |
+| **Measuring run**: `MEASURE-ON.cmd`, then `scripts/measure_report.py` ranks what the card's time goes to, by readable shader names | `apps/larp/src/preset.rs`, `package/shader-names.tsv` | New |
+| **Logs** of the last two games in `logs`, from any launcher | `apps/larp/src/preset.rs` | New |
 | **F12 reload key**: empties cached textures and streams them again without a restart | `crates/larp-gpu/src/cardmem.rs`, `mips.rs`, `host.rs`, `larp-hle/.../gameinput.rs` | Logic tested, not yet tried in the game |
 | **Preset file** `vannum.ini`, read by the program itself, so it works from any launcher | `apps/larp/src/preset.rs` | New |
 | **First-run settings** taken from what runs steadily on this PC | `package/vannum-settings.ini` | New |

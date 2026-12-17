@@ -28,6 +28,10 @@ pub(crate) struct Preset {
 }
 
 const FILE: &str = "vannum.ini";
+/// While this file is beside the executable, the run is a measuring run:
+/// the card's time is summed by what ran and said in the log every few
+/// seconds. `MEASURE-ON.cmd` makes it, `MEASURE-OFF.cmd` deletes it.
+const MEASURE: &str = "measure.txt";
 
 impl Preset {
     fn parse(text: &str) -> Self {
@@ -76,6 +80,38 @@ impl Preset {
         }
     }
 
+    /// The log of a game run, in `logs` beside the executable whichever
+    /// launcher starts it. The one before is kept: each start replaces its own.
+    /// Nothing is written for the launcher's own calls (shader preparation,
+    /// checks), which would push the last game's log out.
+    fn logs(&mut self, dir: &Path, measuring: bool) {
+        let logs = dir.join("logs");
+        if std::fs::create_dir_all(&logs).is_err() {
+            return;
+        }
+        let name = if measuring { "vannum-measure" } else { "vannum-game" };
+        let log = logs.join(format!("{name}.log"));
+        let _ = std::fs::rename(&log, logs.join(format!("{name}-previous.log")));
+        self.default_var("LARP_LOG_FILE", &log);
+    }
+
+    /// A measuring run: the card's time by program (`crate::cardzones` in
+    /// `larp-gpu`), under the names of `shader-names.tsv`.
+    fn measure(&mut self, dir: &Path) {
+        self.vars.retain(|(key, _)| key != "LARP_CARD_TIMES");
+        self.vars.push(("LARP_CARD_TIMES".into(), "1".into()));
+        self.default_var("LARP_SHADER_NAMES", &dir.join("shader-names.tsv"));
+    }
+
+    /// `key` as a path, unless the file sets it.
+    fn default_var(&mut self, key: &str, path: &Path) {
+        if !self.vars.iter().any(|(k, _)| k == key)
+            && let Some(path) = path.to_str()
+        {
+            self.vars.push((key.to_owned(), path.to_owned()));
+        }
+    }
+
     /// The variables to set: those nothing has set already.
     fn missing(&self, has: impl Fn(&str) -> Option<OsString>) -> Vec<&(String, String)> {
         self.vars.iter().filter(|(key, _)| has(key).is_none_or(|v| v.is_empty())).collect()
@@ -107,6 +143,13 @@ pub(crate) fn apply() -> Preset {
     let text = std::fs::read_to_string(dir.join(FILE)).unwrap_or_default();
     let mut preset = Preset::parse(&text);
     preset.runtime_folders(&dir);
+    if std::env::args_os().nth(1).is_some_and(|command| command == "run") {
+        let measuring = dir.join(MEASURE).is_file();
+        if measuring {
+            preset.measure(&dir);
+        }
+        preset.logs(&dir, measuring);
+    }
     for (key, value) in preset.missing(|key| std::env::var_os(key)) {
         // SAFETY: called first in `main`, before any other thread is started.
         unsafe { std::env::set_var(key, value) };
@@ -137,6 +180,24 @@ mod tests {
         let p = Preset::parse("PATH = C:\\x\ncard_budget = lots\ncard_budget = 0\nnonsense\nLARP_bad = 1");
         assert_eq!(p.refused.len(), 5);
         assert!(p.vars.is_empty() && p.card_budget.is_none());
+    }
+
+    #[test]
+    fn a_measuring_run_is_timed_and_each_log_keeps_the_one_before() {
+        let dir = std::env::temp_dir().join(format!("vannum-preset-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let get = |p: &Preset, key: &str| p.vars.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        let mut p = Preset::parse("LARP_CARD_TIMES = 0");
+        p.measure(&dir);
+        p.logs(&dir, true);
+        assert_eq!(get(&p, "LARP_CARD_TIMES").as_deref(), Some("1"));
+        let log = PathBuf::from(get(&p, "LARP_LOG_FILE").unwrap());
+        assert!(log.ends_with("logs/vannum-measure.log"));
+        std::fs::write(&log, "first").unwrap();
+        Preset::default().logs(&dir, true);
+        assert!(!log.exists());
+        assert_eq!(std::fs::read_to_string(dir.join("logs/vannum-measure-previous.log")).unwrap(), "first");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

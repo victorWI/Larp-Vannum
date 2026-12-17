@@ -23,6 +23,18 @@ KEYS
         restarting the game. The picture is blurry for a moment and gets
         sharp again in steps over about a minute.
 
+LOGS
+   logs\vannum-game.log is the last time you played, from either launcher.
+   The time before that is kept as vannum-game-previous.log.
+
+MEASURING WHAT EATS THE FPS
+   1. Close the game and run MEASURE-ON.cmd.
+   2. Play. Stand still for one minute in each of these, in this order:
+      a busy street by day, a quiet place outdoors, a street at night with
+      lamps, inside a building. Then drive fast for two minutes.
+   3. Close the game. Keep logs\vannum-measure.log.
+   4. Run MEASURE-OFF.cmd before normal play.
+
 UPDATING
    Unpack the new version into a new folder, then move your "data" and
    "cache" folders into it.

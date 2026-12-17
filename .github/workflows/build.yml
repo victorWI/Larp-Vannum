@@ -47,7 +47,7 @@ jobs:
         run: |
           $root = (Get-ChildItem dist -Directory -Filter 'Larp-Vannum-*').FullName
           $need = 'vodka.exe', 'victory.exe', 'vannum-launcher.exe', 'vannum.ini', 'vannum-settings.ini',
-            'START-HERE.txt', 'vodka-portable.txt', 'LICENSE', 'data', 'cache', 'shader-replace', 'scripts'
+            'START-HERE.txt', 'MEASURE-ON.cmd', 'MEASURE-OFF.cmd', 'shader-names.tsv', 'vodka-portable.txt', 'LICENSE', 'data', 'cache', 'shader-replace', 'scripts'
           $missing = $need | Where-Object { -not (Test-Path (Join-Path $root $_)) }
           if ($missing) { throw "Missing from the package: $($missing -join ', ')" }
           if ((Get-FileHash "$root\vodka.exe").Hash -ne (Get-FileHash "$root\victory.exe").Hash) { throw 'victory.exe differs' }
