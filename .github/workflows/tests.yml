@@ -34,6 +34,7 @@ jobs:
       - run: cargo test --locked -p larp-shader --lib
       - run: cargo test --locked -p larp-shader --test key
       - run: cargo test --locked -p larp-gpu --lib heapfeed
+      - run: cargo test --locked -p larp-gpu --lib objdirect
       - run: cargo test --locked -p larp-gpu --lib vendor
       - run: cargo test --locked -p larp-gpu --lib poolheap
       - run: cargo test --locked -p larp-hle --lib settings

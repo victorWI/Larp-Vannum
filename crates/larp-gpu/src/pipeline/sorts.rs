@@ -27,7 +27,8 @@ const fn profile(name: &'static str) -> Recipe {
 }
 
 /// What the variable, the menu and the log call each, and how it is translated. The first is
-/// the run's own; the menu has the first two.
+/// the run's own. "balanced" keeps more of what loops share, but little enough for the
+/// registers: for where the light one shows dark spots, if it is the light one that does.
 pub(crate) const SORTS: [(&str, Recipe); 3] = [
     ("vodka", Recipe { passes: None, profile: None, plain: false, unpromoted: false, wave32: false }),
     ("light", profile("aggressive")),

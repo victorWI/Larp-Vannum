@@ -3,18 +3,21 @@
 //! card's times, about five seconds. One drive then says what each is worth on this card, in
 //! the same places and the same light, where two drives never are the same.
 //!
-//! The choices: the fed heap's bytes written straight into the card's memory
-//! (`LARP_HEAP_DIRECT`, where Windows has it) against copies, and the moving shapes of ray
-//! tracing every second frame (`LARP_RT_SPREAD_UPDATES`) against every frame.
+//! The choices: writes into the fed heap in card memory asked for their own bytes
+//! (`LARP_HEAP_DIRECT=2`) against 64 KiB around them (`1`), and the title's buffer objects
+//! written there too (`LARP_OBJECT_DIRECT`) against copies. Both are there to leave the copy
+//! queue nothing to do, since each submission that waits for it stands still 0.2 ms.
+//! (Before: direct writes at all, worth 1.6 ms a frame on an RX 6650 XT, and the moving shapes
+//! of ray tracing every second frame, worth 0.05.)
 //!
 //! The light test (`larp_hle::settings`, F12 in a measuring run) uses the same reports:
 //! while it runs both choices stay as they are set and each report says what was tried.
 //! `scripts/ab_report.py` reads both.
 
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
-/// Which of the four states: bit 0 the direct writes, bit 1 the shapes. One more a report.
+/// Which of the four states: bit 0 the finer direct writes, bit 1 the objects. One more a report.
 static TURN: AtomicU32 = AtomicU32::new(0);
 /// What the settings' test has in the title now; `None` while it does not run.
 static TRIED: Mutex<Option<String>> = Mutex::new(None);
@@ -53,21 +56,49 @@ fn switches() -> bool {
     on() && !TRYING.load(Relaxed)
 }
 
-/// Off while the player has switched the direct writes off in F10 (`crate::vannum`).
-static HEAP_DIRECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// The direct writes as the player has them: 0 off, 1 on, 2 finer; [`UNASKED`]: as
+/// `LARP_HEAP_DIRECT` says.
+static HEAP_DIRECT: AtomicU8 = AtomicU8::new(UNASKED);
+const UNASKED: u8 = u8::MAX;
 
-pub(crate) fn set_heap_direct(on: bool) {
-    HEAP_DIRECT.store(on, Relaxed);
+/// F10 (`crate::vannum`): "0", "1" or "2".
+pub(crate) fn set_heap_direct(value: &str) {
+    HEAP_DIRECT.store(level(Some(value)), Relaxed);
 }
 
-/// `LARP_HEAP_DIRECT` as it is, or as this turn has it.
+fn level(value: Option<&str>) -> u8 {
+    match value.map(str::trim) {
+        Some("0") => 0,
+        Some("2") => 2,
+        _ => 1,
+    }
+}
+
+fn heap_level() -> u8 {
+    match HEAP_DIRECT.load(Relaxed) {
+        UNASKED => {
+            let asked = level(std::env::var("LARP_HEAP_DIRECT").ok().as_deref());
+            HEAP_DIRECT.store(asked, Relaxed);
+            asked
+        }
+        level => level,
+    }
+}
+
+/// Whether the fed heap is written in place, where it can be (`crate::heapfeed`).
 pub(crate) fn heap_direct() -> bool {
-    if switches() { state(TURN.load(Relaxed)).0 } else { HEAP_DIRECT.load(Relaxed) }
+    heap_level() != 0
 }
 
-/// `LARP_RT_SPREAD_UPDATES` as `set`, or as this turn has it.
-pub(crate) fn spread_updates(set: bool) -> bool {
-    if switches() { state(TURN.load(Relaxed)).1 } else { set }
+/// Whether a write in place is asked for its own bytes only, or as this turn has it.
+pub(crate) fn finer_direct() -> bool {
+    if switches() { state(TURN.load(Relaxed)).0 } else { heap_level() == 2 }
+}
+
+/// Whether buffer objects made in card memory the CPU maps are written there, or as this turn
+/// has it.
+pub(crate) fn object_direct() -> bool {
+    !switches() || state(TURN.load(Relaxed)).1
 }
 
 /// With each report of the card's times: what the frames of it ran with, then the next turn.
@@ -76,12 +107,12 @@ pub(crate) fn report() {
         return;
     }
     let tried = TRIED.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let (heap_direct, spread_updates) = state(TURN.fetch_add(1, Relaxed));
+    let (finer_direct, object_direct) = state(TURN.fetch_add(1, Relaxed));
     match tried {
         Some(setting) => tracing::info!(setting, "light test (F12): the frames of this report ran with"),
         None => tracing::info!(
-            heap_direct = heap_direct && crate::heapfeed::direct_in_use(),
-            spread_updates,
+            finer_direct = finer_direct && crate::heapfeed::direct_in_use(),
+            object_direct,
             "a/b test (LARP_AB_TEST): the frames of this report ran with"
         ),
     }
@@ -89,7 +120,12 @@ pub(crate) fn report() {
 
 #[cfg(test)]
 mod ab_test_tests {
-    use super::{asked, state};
+    use super::{asked, level, state};
+
+    #[test]
+    fn the_direct_writes_have_three_levels() {
+        assert_eq!([Some("0"), Some("1"), Some(" 2 "), Some("on"), None].map(level), [0, 1, 2, 1, 1]);
+    }
 
     #[test]
     fn four_turns_hold_every_pair_once() {

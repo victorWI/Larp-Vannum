@@ -43,8 +43,8 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         key: "LARP_LIGHT_PROGRAMS",
         label: "Light programs",
-        about: "How the programs of bounced light are built. Lighter gave 35 fps instead of 23 in a street with many lamps.",
-        choices: &[("vodka", "VODKA"), ("light", "lighter")],
+        about: "How the programs of bounced light are built. Lighter is the fastest. Dark spots in places? Try in between.",
+        choices: &[("vodka", "VODKA"), ("light", "lighter"), ("balanced", "in between")],
         unset: "vodka",
         live: true,
     },
@@ -68,9 +68,17 @@ pub const SWITCHES: &[Switch] = &[
         key: "LARP_HEAP_DIRECT",
         label: "Direct writes to the card",
         about: "Small updates go straight into video memory. Needs Windows 11 24H2 or newer and Smart Access Memory.",
-        choices: ON_OFF,
+        choices: &[("0", "off"), ("1", "on"), ("2", "finer")],
         unset: "0",
         live: true,
+    },
+    Switch {
+        key: "LARP_OBJECT_DIRECT",
+        label: "Whole buffers to the card",
+        about: "The same for the game's bigger buffers, so the card waits for fewer copies. New, try it and compare.",
+        choices: ON_OFF,
+        unset: "0",
+        live: false,
     },
     Switch {
         key: "LARP_ALIAS_OVERLAP_LIMIT",
@@ -247,11 +255,11 @@ pub fn pick(i: usize, to: usize) -> std::io::Result<bool> {
     store.picks = picks;
     // The heap the card's writes go to is made at the start, or not at all.
     let live = switch.live && !(switch.key == "LARP_HEAP_DIRECT" && store.began[i] == "0")
-        && !(matches!(switch.key, "LARP_HEAP_DIRECT" | "LARP_RT_SPREAD_UPDATES") && crate::abtest::on());
+        && !(switch.key == "LARP_HEAP_DIRECT" && crate::abtest::on());
     if live {
         store.running[i] = value.to_owned();
         match switch.key {
-            "LARP_HEAP_DIRECT" => crate::abtest::set_heap_direct(value == "1"),
+            "LARP_HEAP_DIRECT" => crate::abtest::set_heap_direct(value),
             "LARP_RT_SPREAD_UPDATES" => crate::rtspread::set(value == "1"),
             "LARP_LIGHT_PROGRAMS" => crate::pipeline::sorts::choose(value),
             _ => {}

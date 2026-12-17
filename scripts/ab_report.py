@@ -14,7 +14,13 @@ import statistics
 import sys
 
 FRAME = re.compile(r"([\d.]+) fps, ([\d.]+) ms/frame .*?(\d+) draws/frame")
-STATE = re.compile(r"a/b test.*?heap_direct=(true|false) spread_updates=(true|false)")
+STATE = re.compile(r"a/b test.*? (\w+)=(true|false) (\w+)=(true|false)")
+NAMES = {
+    "finer_direct": "finer direct writes",
+    "object_direct": "buffers written directly",
+    "heap_direct": "direct writes",
+    "spread_updates": "spread updates",
+}
 TRIED = re.compile(r'(?:settings|light) test \(F12\): the frames.*?setting="([^"]+)"')
 CARD = re.compile(r"the card's time by what ran .*?graphics queue ([\d.]+) ms")
 ENTRY = re.compile(r"([^;]+?) (\d+\.\d{3}) \((\d+\.\d), (\d+\.\d{3})\)(?:; |$)")
@@ -29,10 +35,12 @@ GROUPS = {
 
 def read(path):
     rows, frame, state = [], None, None
+    names = ["", ""]
     for line in open(path, encoding="utf-8", errors="replace"):
         line = re.sub(r"\x1b\[[0-9;]*m", "", line)
         if m := STATE.search(line):
-            state = (m[1] == "true", m[2] == "true")
+            names = [NAMES.get(m[1], m[1]), NAMES.get(m[3], m[3])]
+            state = (m[2] == "true", m[4] == "true")
         elif m := TRIED.search(line):
             state = m[1]
         elif m := CARD.search(line):
@@ -47,7 +55,7 @@ def read(path):
             state = None
         elif m := FRAME.search(line):
             frame = (float(m[2]), int(m[3]))
-    return rows
+    return rows, names
 
 
 def slope(rows, key):
@@ -76,7 +84,7 @@ def worth(rows, key, which):
     return statistics.median(diffs), 1.57 * (q[2] - q[0]) / len(diffs) ** 0.5, len(diffs)
 
 
-def ab(rows):
+def ab(rows, names):
     rows = [r if r and isinstance(r["state"], tuple) else None for r in rows]
     good = [r for r in rows if r]
     print(f"A/B test: {len(good)} reports in the world")
@@ -84,7 +92,7 @@ def ab(rows):
         print("  too few, drive for at least five minutes\n")
         return
     print(f"  median {statistics.median(r['frame'] for r in good):.1f} ms a frame\n")
-    for which, name in enumerate(("direct writes", "spread updates")):
+    for which, name in enumerate(names):
         if not any(r["state"][which] for r in good):
             print(f"{name}: never on (direct writes need a newer Windows 11 and Smart Access Memory)\n")
             continue
@@ -132,8 +140,8 @@ def settings(rows):
 
 
 def main():
-    rows = read(sys.argv[1])
-    ab(rows)
+    rows, names = read(sys.argv[1])
+    ab(rows, names)
     settings(rows)
 
 

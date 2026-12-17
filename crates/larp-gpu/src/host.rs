@@ -369,6 +369,24 @@ static COPY_WAITS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomi
 /// call of its own) and its fence signals.
 static COPY_COUNTS: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 2] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2 * COPY_CLASSES + 2];
+/// By [`CopyClass`], since the last line: waits for the copy queue put on a host queue with
+/// such copies among what it waits for, and of them those with no other class; then the waits
+/// the copy queue itself was told for tile mappings on the graphics queue.
+static WAITED_FOR: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 1] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2 * COPY_CLASSES + 1];
+/// The classes (a bit each) sent since the last wait.
+static SINCE_WAIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn note_wait_for_copies() {
+    let classes = SINCE_WAIT.swap(0, Ordering::Relaxed);
+    for class in (0..COPY_CLASSES).filter(|c| classes & (1 << c) != 0) {
+        WAITED_FOR[class].fetch_add(1, Ordering::Relaxed);
+        if classes == 1 << class {
+            WAITED_FOR[COPY_CLASSES + class].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 const COPY_LIST_COUNT: usize = 2 * COPY_CLASSES;
 const COPY_SIGNAL_COUNT: usize = 2 * COPY_CLASSES + 1;
 
@@ -549,9 +567,10 @@ impl CopyBatch {
                 fail(format_args!("copies could not be sent on the copy queue ({e})"));
             }
             keep_copy(number, (lease, list), zeros);
-            for (counter, count) in COPY_COUNTS.iter().zip(counts) {
+            for (i, (counter, count)) in COPY_COUNTS.iter().zip(counts).enumerate() {
                 if count != 0 {
                     counter.fetch_add(count, Ordering::Relaxed);
+                    SINCE_WAIT.fetch_or(1 << (i / 2), Ordering::Relaxed);
                 }
             }
             COPY_COUNTS[COPY_LIST_COUNT].fetch_add(1, Ordering::Relaxed);
@@ -737,6 +756,25 @@ pub(crate) fn copy_line(frames: f64) {
     let mb = |v: u64| v as f64 / 1e6 / frames;
     let class = |k: CopyClass| (n(c[2 * k as usize]), mb(c[2 * k as usize + 1]));
     let [h, o, t, w] = [CopyClass::Heap, CopyClass::Object, CopyClass::Taken, CopyClass::Pieces].map(class);
+    let f: [u64; 2 * COPY_CLASSES + 1] = std::array::from_fn(|i| WAITED_FOR[i].swap(0, Ordering::Relaxed));
+    if crate::cardzones::times() {
+        let part = |k: CopyClass| format!("{:.2} ({:.2} for nothing else)", n(f[k as usize]), n(f[COPY_CLASSES + k as usize]));
+        tracing::info!(
+            "waits for the copy queue (LARP_CARD_TIMES), per frame: {:.2}, for copies of the fed graphics heap {}, of buffer \
+             objects {}, of taken buffers {}, of pieces {}; the copy queue's own waits for tile mappings {:.2}; \
+             MB copied: heap {:.2}, objects {:.2}, taken {:.2}, pieces {:.2}",
+            n(waits[1]),
+            part(CopyClass::Heap),
+            part(CopyClass::Object),
+            part(CopyClass::Taken),
+            part(CopyClass::Pieces),
+            n(f[2 * COPY_CLASSES]),
+            h.1,
+            o.1,
+            t.1,
+            w.1,
+        );
+    }
     tracing::debug!(
         "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
          ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
@@ -10311,6 +10349,7 @@ impl Host {
         COPY_WAITS[0].fetch_add(1, Ordering::Relaxed);
         // SAFETY: a plain query.
         if unsafe { self.copy_fence.GetCompletedValue() } >= value {
+            SINCE_WAIT.store(0, Ordering::Relaxed);
             return;
         }
         // SAFETY: our queue and the copy queue's fence, at a value whose
@@ -10319,6 +10358,7 @@ impl Host {
             fail(format_args!("a host queue could not be told to wait for the copy queue ({e})"));
         }
         COPY_WAITS[1].fetch_add(1, Ordering::Relaxed);
+        note_wait_for_copies();
         crate::cardzones::behind(queue, crate::cardzones::WAIT_COPY);
     }
 
@@ -12520,6 +12560,7 @@ impl Host {
             fail(format_args!("the copy queue could not be told to wait for the tile mappings ({e})"));
         }
         crate::pieces::copies_waited();
+        WAITED_FOR[2 * COPY_CLASSES].fetch_add(1, Ordering::Relaxed);
     }
 
     /// The title's waits put a submission to host queue `queue` behind the

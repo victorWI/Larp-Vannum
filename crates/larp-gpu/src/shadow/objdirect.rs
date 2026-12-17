@@ -108,10 +108,14 @@ pub(super) struct Write<'a> {
 /// None leaves the ordinary queued upload responsible for the bytes.
 pub(super) fn begin(shadow: &Arc<Shadow>, why: crate::bufobj::Sent) -> Option<Write<'_>> {
     let direct = shadow.object_direct.as_deref()?;
+    // By turns in a measuring run.
+    if !crate::abtest::object_direct() {
+        return None;
+    }
     let object = shadow.uploaded.as_deref()?;
     let _sends = OWNED_SENDS.lock().unwrap_or_else(|e| e.into_inner());
     let (finished, cut) = (crate::host::finished(), crate::heapfeed::direct_cut());
-    let Some(writing) = direct.reserve(finished, cut, crate::heapfeed::post_cut()) else {
+    let Some(writing) = direct.reserve(finished, cut, !crate::abtest::finer_direct() && crate::heapfeed::post_cut()) else {
         if matches!(why, crate::bufobj::Sent::Close) {
             COUNTS[2].fetch_add(1, Relaxed);
             COUNTS[3].fetch_add(shadow.len, Relaxed);

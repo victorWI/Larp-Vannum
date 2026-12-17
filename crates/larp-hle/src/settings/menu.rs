@@ -790,11 +790,26 @@ fn act_on_vannum(s: &mut State, act: u32) {
     }
 }
 
+/// The rows on the screen with the cursor at `at`: from the first, or so many that `at` is last.
+fn vannum_rows_at(at: usize) -> std::ops::Range<usize> {
+    let top = (at + 1).saturating_sub(VISIBLE);
+    top..top + VISIBLE
+}
+
+#[test]
+fn every_row_of_the_vannum_page_can_be_seen() {
+    for at in 0..VANNUM_ROWS {
+        let rows = vannum_rows_at(at);
+        assert!(rows.contains(&at) && rows.len() == VISIBLE, "{at}");
+    }
+    assert_eq!(vannum_rows_at(0).start, 0);
+}
+
 fn show_vannum(s: &State) {
     let at = s.menu.cursor[VANNUM_PAGE].min(VANNUM_ROWS - 1);
     let mut rows = vec![title_bar(VANNUM_PAGE), rule()];
     let mut status = (String::new(), Tone::Dim);
-    for slot in 0..VISIBLE {
+    for slot in vannum_rows_at(at) {
         let selected = slot == at;
         let tone = if selected { Tone::Heading } else { Tone::Text };
         let spans = if let Some(switch) = vannum::SWITCHES.get(slot) {
