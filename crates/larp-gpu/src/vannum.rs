@@ -105,6 +105,14 @@ pub const SWITCHES: &[Switch] = &[
         live: false,
     },
     Switch {
+        key: "LARP_STREAM_ROOM",
+        label: "Extra texture room",
+        about: "Lets steady texture memory borrow free video memory, and give it back. For pop-in and the map.",
+        choices: &[("0", "none"), ("512", "0.5 GB"), ("768", "0.75 GB"), ("1024", "1 GB")],
+        unset: "0",
+        live: false,
+    },
+    Switch {
         key: "LARP_RESIDENCY_PRIORITY",
         label: "Memory priorities",
         about: "Tells Windows what has to stay in video memory when it gets full.",
@@ -283,6 +291,11 @@ pub fn light_sorts_progress() -> f32 {
 }
 
 /// The test's own in place of the player's pick; `None`: the pick again.
+/// What is still being made, for the log.
+pub fn light_sorts_still_making() -> Vec<String> {
+    crate::pipeline::sorts::still_making()
+}
+
 pub fn hold_light_sort(at: Option<usize>) {
     crate::pipeline::sorts::hold(at);
 }

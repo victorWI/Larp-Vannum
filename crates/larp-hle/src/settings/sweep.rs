@@ -86,6 +86,9 @@ pub(super) fn step() {
         test.turns = turns(&made);
         test.from = reports;
         tracing::info!(?made, waited, turns = test.turns.len(), "light test (F12): made, the turns begin");
+        if waited {
+            tracing::info!(still = ?vannum::light_sorts_still_making(), "light test (F12): not made in time, the usual ones run in their place");
+        }
         hold(&test.turns, 0);
         return;
     }

@@ -29,21 +29,24 @@ const fn profile(name: &'static str) -> Recipe {
 /// What the variable, the menu and the log call each, and how it is translated. The first is
 /// the run's own. "balanced" keeps more of what loops share, but little enough for the
 /// registers: for where the light one shows dark spots, if it is the light one that does.
-pub(crate) const SORTS: [(&str, Recipe); 3] = [
+pub(crate) const SORTS: [(&str, Recipe); 5] = [
     ("vodka", Recipe { passes: None, profile: None, plain: false, unpromoted: false, wave32: false }),
     ("light", profile("aggressive")),
     ("balanced", profile("balanced")),
+    // 0.5.9, for the test alone: two more ways, since 39f0e9aeb156a61c (1.9 ms a frame in every
+    // street) was not made in either of the two above after minutes.
+    ("nohoist", profile("nohoist")),
+    ("remat", profile("rematonly")),
 ];
 
 /// The first [`PROVEN`] follow the player's pick: `IrradianceCache_Shade`, the four that go up
 /// and down with it, and `IrradianceCache_ShadeSecondary`, the same code at other offsets. The
-/// others are the heaviest of the rest with no replacement of their own, for the light test
-/// alone until it says what they gain.
-const PROGRAMS: [&str; 16] = [
+/// last is for the light test alone: 1.9 ms a frame wherever the player is. (0.5.8's test had
+/// nine more of the heaviest: none of them was faster in any of the sorts.)
+const PROGRAMS: [&str; 7] = [
     "a53a7977fe762268", "2fe078146e7045ff", "5a51983c7d66607b", "b80cd30e37e3fa05", "ba8d7e9186d13c60",
     "be14e72d86362031",
-    "39f0e9aeb156a61c", "915ed81ea580a276", "8a7b68076089f7a8", "8bbcbda6008eaa37", "fd46520032208bed",
-    "8cb27ccf2d50c606", "f8425d3c03df62a0", "4fb416369fc50b6e", "a5dcdb5ab74beaeb", "0a5d4f9047b3dce4",
+    "39f0e9aeb156a61c",
 ];
 const PROVEN: usize = 6;
 
@@ -209,9 +212,24 @@ fn worker() {
     }
 }
 
+/// Which are being made or were.
+static TAKEN: [[AtomicBool; SORTS.len()]; PROGRAMS.len()] =
+    [const { [const { AtomicBool::new(false) }; SORTS.len()] }; PROGRAMS.len()];
+
+/// What is being made and not yet done, by program and sort, for the log of a test that waited.
+pub(crate) fn still_making() -> Vec<String> {
+    let mut all = Vec::new();
+    for (place, sorts) in TAKEN.iter().enumerate() {
+        for (at, taken) in sorts.iter().enumerate() {
+            if taken.load(Relaxed) && MADE[place][at].0.get().is_none() {
+                all.push(format!("{} {}", PROGRAMS[place], SORTS[at].0));
+            }
+        }
+    }
+    all
+}
+
 fn make_next() {
-    static TAKEN: [[AtomicBool; SORTS.len()]; PROGRAMS.len()] =
-        [const { [const { AtomicBool::new(false) }; SORTS.len()] }; PROGRAMS.len()];
     let wanted = WANTED.load(Relaxed);
     let next = (1..SORTS.len()).filter(|at| wanted & (1 << at) != 0).find_map(|at| {
         let place = (0..PROGRAMS.len()).find(|&p| {

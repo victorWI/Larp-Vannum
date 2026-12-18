@@ -1746,8 +1746,33 @@ fn threads() -> usize {
     static COUNT: OnceLock<usize> = OnceLock::new();
     *COUNT.get_or_init(|| {
         let explicit = std::env::var("LARP_THIN_THREADS").ok().and_then(|s| s.trim().parse().ok());
-        threads_for(crate::host::effective_frame_threads(), TOPOLOGY.get().map_or(0, |t| t.0), explicit)
+        let logical = crate::host::effective_frame_threads();
+        let n = threads_for(logical, TOPOLOGY.get().map_or(0, |t| t.0), explicit);
+        // Larp-Vannum: a measuring run starts [`MORE`] where there are 16 threads, and lets
+        // as many work as each report's turn says (`crate::abtest`).
+        if explicit.is_none() && crate::abtest::on() && logical >= 16 { n.max(MORE) } else { n }
     })
+}
+
+/// Larp-Vannum: translators a measuring run tries against the usual 8. On an RX 6650 XT with a
+/// Ryzen 7 5800X the title's submitting thread waited 25 to 60 ms a frame for the 8 in the
+/// city's 9,000 to 11,000 draws, and the card stood idle meanwhile.
+const MORE: usize = 12;
+const USUAL: usize = 8;
+/// How many translators may work at once; `usize::MAX`: all there are.
+static CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+/// For the turn beginning: all the translators there are, or the usual number. `None` where
+/// the run has no more than the usual.
+pub(crate) fn try_more(more: bool) -> Option<usize> {
+    let n = threads();
+    if n <= USUAL {
+        return None;
+    }
+    let cap = if more { n } else { USUAL };
+    CAP.store(cap, Release);
+    WORK.notify_all();
+    Some(cap)
 }
 
 #[cfg(test)]
@@ -1783,8 +1808,9 @@ fn start() {
                     let mut tried_restore = false;
                     loop {
                         let submitting = SUBMITTING.load(Acquire) != 0;
-                        let capped = !ready.queue.is_empty() && !submitting
-                            && ACTIVE_WORKERS.load(Acquire) >= background_limit(n, stream_pressure());
+                        let cap = CAP.load(Acquire);
+                        let limit = if submitting { cap } else { background_limit(n, stream_pressure()).min(cap) };
+                        let capped = !ready.queue.is_empty() && ACTIVE_WORKERS.load(Acquire) >= limit;
                         if !capped && let Some(r) = take_ready(&mut ready.queue, submitting, by_size) {
                             // Admissions are serialized by READY. Count calm work too so a
                             // pressure transition sees already-running background slices.

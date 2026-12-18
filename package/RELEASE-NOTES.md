@@ -1,5 +1,9 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.9 beta**: texture memory that borrows free video memory, and two new tests.
+  - **Texture memory**: it was held at exactly 2.4 GB. That filled up before the world had even loaded, so streets came in late and the map sometimes never opened. Now it can grow by up to 0.75 GB while the card has room, and gives it back before the card gets full (F10 > Vannum > Extra texture room). Set Texture memory back to 2.4 GB: 3.2 GB filled the card.
+  - **Busy streets**: in the city the game waited 25 to 60 ms a frame for the 8 threads that translate its drawing. A measuring run now tries 12 against 8, switching every five seconds, so one drive shows which is faster.
+  - **F12** now tests the one program that costs 1.9 ms everywhere in two more ways, and leaves out the nine that gained nothing. It takes about 3 to 4 minutes.
 - **New in 0.5.8 beta**: the F12 test works again, and saves a small picture of every turn.
   - In 0.5.7 it waited for minutes while three test programs were being built, so it never tested anything, and the building took processor time from the game. Now the building runs below the game, and after 75 seconds the test starts with what is ready.
   - The pictures land in logs\test-pictures, and COLLECT-LOGS puts them in the zip.

@@ -3,7 +3,10 @@
 //! card's times, about five seconds. One drive then says what each is worth on this card, in
 //! the same places and the same light, where two drives never are the same.
 //!
-//! Nothing is switched now (0.5.8). In 0.5.7 the finer direct writes (`LARP_HEAP_DIRECT=2`)
+//! 0.5.9 switches one thing: 12 threads translating the title's lists against the usual 8
+//! (`crate::list::thin::try_more`), where the processor has 16.
+//!
+//! Before, in 0.5.8, nothing was switched. In 0.5.7 the finer direct writes (`LARP_HEAP_DIRECT=2`)
 //! took 0.36 ms of waits for the copy queue off a frame, too little to see in the frame time,
 //! and the title's buffer objects written in place (`LARP_OBJECT_DIRECT`) nothing; while both
 //! were switched a player saw cars vanish and glitches. So a measuring run plays as the player
@@ -18,6 +21,8 @@
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
+/// Whether the frames of this report had more translators (`crate::list::thin::try_more`).
+static MORE_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Reports so far.
 static TURN: AtomicU32 = AtomicU32::new(0);
 /// What the settings' test has in the title now; `None` while it does not run.
@@ -95,13 +100,21 @@ pub(crate) fn report() {
         return;
     }
     let tried = TRIED.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    TURN.fetch_add(1, Relaxed);
+    let turn = TURN.fetch_add(1, Relaxed);
+    let testing = tried.is_some();
+    let more = MORE_NOW.load(Relaxed);
     match tried {
         Some(setting) => tracing::info!(setting, "light test (F12): the frames of this report ran with"),
         None => tracing::info!(
             finer_direct = finer_direct() && crate::heapfeed::direct_in_use(),
+            more_translators = more,
             "a/b test (LARP_AB_TEST): the frames of this report ran with"
         ),
+    }
+    // The next report's: by turns, and the usual while the light test runs.
+    let next = !testing && turn % 2 == 0;
+    if crate::host::host().is_some() && crate::list::try_more_translators(next) {
+        MORE_NOW.store(next, Relaxed);
     }
 }
 

@@ -21,6 +21,7 @@ NAMES = {
     "object_direct": "buffers written directly",
     "heap_direct": "direct writes",
     "spread_updates": "spread updates",
+    "more_translators": "12 list translators (against 8)",
 }
 TRIED = re.compile(r'(?:settings|light) test \(F12\): the frames.*?setting="([^"]+)"')
 CARD = re.compile(r"the card's time by what ran .*?graphics queue ([\d.]+) ms")
