@@ -136,11 +136,17 @@ pub(crate) fn progress() -> f32 {
 }
 
 /// Whether sort `at` is there for the programs the title runs: `None` while some are still
-/// being made, else how many of them have it.
-pub(crate) fn made(at: usize) -> Option<usize> {
+/// being made, else how many of them have it. `waited`: those still being made count as not
+/// made (0.5.7: three translations of the test's ran for minutes, and the test waited).
+pub(crate) fn made(at: usize, waited: bool) -> Option<usize> {
     let mut n = 0;
     for (place, _) in USED.iter().enumerate().filter(|(_, s)| s.get().is_some()) {
-        n += usize::from(at == 0 || MADE[place][at].0.get()?.is_some());
+        n += usize::from(match MADE[place][at].0.get() {
+            _ if at == 0 => true,
+            Some(made) => made.is_some(),
+            None if waited => false,
+            None => return None,
+        });
     }
     Some(n)
 }
@@ -185,6 +191,14 @@ fn worker() {
     for n in 0..WORKERS {
         let thread =
             std::thread::Builder::new().name(format!("vannum-light-{n}")).stack_size(64 << 20).spawn(|| {
+                // Below the title's threads: the game is short of processor time in busy
+                // streets, and a translation can take minutes.
+                #[cfg(windows)]
+                // SAFETY: this thread's own pseudo handle.
+                unsafe {
+                    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+                    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+                }
                 loop {
                     make_next();
                 }

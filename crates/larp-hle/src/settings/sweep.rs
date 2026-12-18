@@ -31,6 +31,8 @@ fn turns(made: &[usize]) -> Vec<usize> {
 }
 
 const BUILDING: &str = "One or two minutes. Stand still. F12 stops it.";
+/// After this the test begins with what is made (0.5.7: three translations ran for minutes).
+const BUILD_AT_MOST: std::time::Duration = std::time::Duration::from_secs(75);
 
 struct Test {
     /// Empty while the sorts are being made.
@@ -40,6 +42,7 @@ struct Test {
     from: u32,
     /// The part made, as last shown.
     built: f32,
+    began: std::time::Instant,
 }
 
 static ASKED: AtomicBool = AtomicBool::new(false);
@@ -63,12 +66,15 @@ pub(super) fn step() {
         tracing::info!("light test (F12): starts");
         abtest::tries(Some("making".to_owned()));
         overlay::show_test("Building the programs to test.", BUILDING, 0.0);
-        *guard = Some(Test { turns: Vec::new(), at: 0, from: reports, built: 0.0 });
+        pictures::clear();
+        *guard = Some(Test { turns: Vec::new(), at: 0, from: reports, built: 0.0, began: std::time::Instant::now() });
         return;
     }
     let Some(test) = guard.as_mut() else { return };
     if test.turns.is_empty() {
-        let made: Option<Vec<usize>> = (0..vannum::light_sorts().len()).map(vannum::light_sort_made).collect();
+        let waited = test.began.elapsed() > BUILD_AT_MOST;
+        let made: Option<Vec<usize>> =
+            (0..vannum::light_sorts().len()).map(|at| vannum::light_sort_made(at, waited)).collect();
         let Some(made) = made else {
             let done = vannum::light_sorts_progress();
             if done != test.built {
@@ -79,7 +85,7 @@ pub(super) fn step() {
         };
         test.turns = turns(&made);
         test.from = reports;
-        tracing::info!(?made, turns = test.turns.len(), "light test (F12): made, the turns begin");
+        tracing::info!(?made, waited, turns = test.turns.len(), "light test (F12): made, the turns begin");
         hold(&test.turns, 0);
         return;
     }
@@ -107,7 +113,9 @@ fn end(guard: &mut Option<Test>, how: &str) {
 fn hold(turns: &[usize], at: usize) {
     vannum::hold_light_sort(Some(turns[at]));
     let name = vannum::light_sorts().nth(turns[at]).unwrap_or("?");
-    abtest::tries(Some(if turns[at] == 0 { "as it was".to_owned() } else { format!("light={name}") }));
+    let label = if turns[at] == 0 { "as it was".to_owned() } else { format!("light={name}") };
+    pictures::take(at, &label);
+    abtest::tries(Some(label));
     let left = (turns.len() - at) * 5;
     overlay::show_test(
         "Testing the light programs. Stand still, hands off.",
@@ -116,9 +124,58 @@ fn hold(turns: &[usize], at: usize) {
     );
 }
 
+/// A small picture of each turn, halfway through it, in `logs/test-pictures` beside the log
+/// (`collect-logs.ps1` takes them): what each translation draws, for a player who saw glitches
+/// and cars vanish during the test and could not say in which turn.
+mod pictures {
+    use std::path::PathBuf;
+
+    fn folder() -> Option<PathBuf> {
+        let log = PathBuf::from(std::env::var_os("LARP_LOG_FILE")?);
+        Some(log.parent()?.join("test-pictures"))
+    }
+
+    /// The last test's pictures gone.
+    pub(super) fn clear() {
+        let Some(folder) = folder() else { return };
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if entry.path().extension().is_some_and(|e| e == "png") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    pub(super) fn take(at: usize, label: &str) {
+        let Some(folder) = folder() else { return };
+        let name = format!("{at:02}-{}.png", file_name(label));
+        // Waits for a present: not on the title's thread.
+        let _ = std::thread::Builder::new().name("vannum-test-picture".into()).spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(2500));
+            let saved = (|| -> Result<(), String> {
+                std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+                let (_, png) = larp_gpu::capture::photo::capture_png_scaled(2).map_err(|e| e.to_string())?;
+                std::fs::write(folder.join(&name), png).map_err(|e| e.to_string())
+            })();
+            if let Err(e) = saved {
+                tracing::warn!(error = %e, name, "light test (F12): no picture of this turn");
+            }
+        });
+    }
+
+    pub(super) fn file_name(label: &str) -> String {
+        label.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+    }
+}
+
 #[cfg(test)]
 mod light_test_tests {
-    use super::{ROUNDS, turns};
+    use super::{ROUNDS, pictures, turns};
+
+    #[test]
+    fn a_turns_picture_has_a_plain_file_name() {
+        assert_eq!(pictures::file_name("light=balanced"), "light-balanced");
+        assert_eq!(pictures::file_name("as it was"), "as-it-was");
+    }
 
     #[test]
     fn each_sort_stands_between_two_turns_of_the_usual_one() {

@@ -14,7 +14,8 @@ import statistics
 import sys
 
 FRAME = re.compile(r"([\d.]+) fps, ([\d.]+) ms/frame .*?(\d+) draws/frame")
-STATE = re.compile(r"a/b test.*? (\w+)=(true|false) (\w+)=(true|false)")
+STATE = re.compile(r"a/b test.*?ran with (.*)")
+PAIR = re.compile(r"(\w+)=(true|false)")
 NAMES = {
     "finer_direct": "finer direct writes",
     "object_direct": "buffers written directly",
@@ -39,8 +40,9 @@ def read(path):
     for line in open(path, encoding="utf-8", errors="replace"):
         line = re.sub(r"\x1b\[[0-9;]*m", "", line)
         if m := STATE.search(line):
-            names = [NAMES.get(m[1], m[1]), NAMES.get(m[3], m[3])]
-            state = (m[2] == "true", m[4] == "true")
+            pairs = PAIR.findall(m[1])
+            names = [NAMES.get(k, k) for k, _ in pairs]
+            state = tuple(v == "true" for _, v in pairs)
         elif m := TRIED.search(line):
             state = m[1]
         elif m := CARD.search(line):
@@ -93,6 +95,9 @@ def ab(rows, names):
         return
     print(f"  median {statistics.median(r['frame'] for r in good):.1f} ms a frame\n")
     for which, name in enumerate(names):
+        if all(r["state"][which] for r in good):
+            print(f"{name}: on all the time, nothing to compare\n")
+            continue
         if not any(r["state"][which] for r in good):
             print(f"{name}: never on (direct writes need a newer Windows 11 and Smart Access Memory)\n")
             continue

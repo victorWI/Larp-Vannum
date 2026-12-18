@@ -28,6 +28,13 @@ try {
     $logs = Join-Path $here 'logs'
     if (Test-Path -LiteralPath $logs) {
         foreach ($log in Get-ChildItem -LiteralPath $logs -Filter 'vannum-*.log') { Copy-Clean $log.FullName $log.Name; $found++ }
+        # The F12 test's pictures, one per turn.
+        $pictures = Join-Path $logs 'test-pictures'
+        if (Test-Path -LiteralPath $pictures) {
+            $to = Join-Path $temp 'test-pictures'
+            New-Item -ItemType Directory -Path $to -Force | Out-Null
+            Get-ChildItem -LiteralPath $pictures -Filter '*.png' | Copy-Item -Destination $to
+        }
     }
     # The LarpCity run of MEASURE-LARPCITY.cmd, to compare with.
     $said = Join-Path $here 'larpcity-folder.txt'

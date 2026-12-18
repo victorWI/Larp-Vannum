@@ -72,9 +72,7 @@ pub(crate) mod rings;
 pub(crate) fn direct_wanted() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        // In a measuring run made so to be tried by turns (`crate::abtest`).
-        crate::abtest::on()
-            || std::env::var("LARP_OBJECT_DIRECT").is_ok_and(|v| {
+        std::env::var("LARP_OBJECT_DIRECT").is_ok_and(|v| {
                 let v = v.trim();
                 v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true")
             })

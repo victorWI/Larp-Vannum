@@ -1,5 +1,10 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.8 beta**: the F12 test works again, and saves a small picture of every turn.
+  - In 0.5.7 it waited for minutes while three test programs were being built, so it never tested anything, and the building took processor time from the game. Now the building runs below the game, and after 75 seconds the test starts with what is ready.
+  - The pictures land in logs\test-pictures, and COLLECT-LOGS puts them in the zip.
+  - A measuring run no longer switches settings on and off by itself. Cars vanished and things glitched while it did.
+  - **Whole buffers to the card** is gone (it gained nothing), and **Direct writes to the card** is back on "on". "finer" stays as a choice to test.
 - **New in 0.5.7 beta**: fewer moments where the graphics card stands still. Its small updates came in by two ways, and nearly every part of a frame first waited 0.2 ms for the slower one, about eight times a frame.
   - F10 > Vannum > **Direct writes to the card** has a new setting, **finer**, and it is on. One small update no longer holds back all others near it. If something flickers, put it back to "on" and tell us.
   - **Whole buffers to the card** does the same for bigger buffers. It is off until a measuring run has shown what it is worth. A measuring run switches both on and off by itself every five seconds.

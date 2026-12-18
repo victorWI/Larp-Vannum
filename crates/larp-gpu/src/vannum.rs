@@ -68,17 +68,9 @@ pub const SWITCHES: &[Switch] = &[
         key: "LARP_HEAP_DIRECT",
         label: "Direct writes to the card",
         about: "Small updates go straight into video memory. Needs Windows 11 24H2 or newer and Smart Access Memory.",
-        choices: &[("0", "off"), ("1", "on"), ("2", "finer")],
+        choices: &[("0", "off"), ("1", "on"), ("2", "finer (test)")],
         unset: "0",
         live: true,
-    },
-    Switch {
-        key: "LARP_OBJECT_DIRECT",
-        label: "Whole buffers to the card",
-        about: "The same for the game's bigger buffers, so the card waits for fewer copies. New, try it and compare.",
-        choices: ON_OFF,
-        unset: "0",
-        live: false,
     },
     Switch {
         key: "LARP_ALIAS_OVERLAP_LIMIT",
@@ -279,9 +271,10 @@ pub fn want_light_sorts() {
     crate::pipeline::sorts::want_all();
 }
 
-/// How many programs have sort `at`; `None` while they are being made.
-pub fn light_sort_made(at: usize) -> Option<usize> {
-    crate::pipeline::sorts::made(at)
+/// How many programs have sort `at`; `None` while they are being made, unless `waited`: then
+/// those not made yet do not count.
+pub fn light_sort_made(at: usize, waited: bool) -> Option<usize> {
+    crate::pipeline::sorts::made(at, waited)
 }
 
 /// How far the making is, 0 to 1.

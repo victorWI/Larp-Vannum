@@ -3,12 +3,13 @@
 //! card's times, about five seconds. One drive then says what each is worth on this card, in
 //! the same places and the same light, where two drives never are the same.
 //!
-//! The choices: writes into the fed heap in card memory asked for their own bytes
-//! (`LARP_HEAP_DIRECT=2`) against 64 KiB around them (`1`), and the title's buffer objects
-//! written there too (`LARP_OBJECT_DIRECT`) against copies. Both are there to leave the copy
-//! queue nothing to do, since each submission that waits for it stands still 0.2 ms.
-//! (Before: direct writes at all, worth 1.6 ms a frame on an RX 6650 XT, and the moving shapes
-//! of ray tracing every second frame, worth 0.05.)
+//! Nothing is switched now (0.5.8). In 0.5.7 the finer direct writes (`LARP_HEAP_DIRECT=2`)
+//! took 0.36 ms of waits for the copy queue off a frame, too little to see in the frame time,
+//! and the title's buffer objects written in place (`LARP_OBJECT_DIRECT`) nothing; while both
+//! were switched a player saw cars vanish and glitches. So a measuring run plays as the player
+//! has it, and the reports go on saying what that is. (Before: direct writes at all, worth
+//! 1.6 ms a frame on an RX 6650 XT, and the moving shapes of ray tracing every second frame,
+//! worth 0.05.)
 //!
 //! The light test (`larp_hle::settings`, F12 in a measuring run) uses the same reports:
 //! while it runs both choices stay as they are set and each report says what was tried.
@@ -17,7 +18,7 @@
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
-/// Which of the four states: bit 0 the finer direct writes, bit 1 the objects. One more a report.
+/// Reports so far.
 static TURN: AtomicU32 = AtomicU32::new(0);
 /// What the settings' test has in the title now; `None` while it does not run.
 static TRIED: Mutex<Option<String>> = Mutex::new(None);
@@ -48,13 +49,6 @@ pub fn tries(what: Option<String>) {
     *TRIED.lock().unwrap_or_else(|e| e.into_inner()) = what;
 }
 
-fn state(turn: u32) -> (bool, bool) {
-    (turn & 1 != 0, turn & 2 != 0)
-}
-
-fn switches() -> bool {
-    on() && !TRYING.load(Relaxed)
-}
 
 /// The direct writes as the player has them: 0 off, 1 on, 2 finer; [`UNASKED`]: as
 /// `LARP_HEAP_DIRECT` says.
@@ -90,15 +84,9 @@ pub(crate) fn heap_direct() -> bool {
     heap_level() != 0
 }
 
-/// Whether a write in place is asked for its own bytes only, or as this turn has it.
+/// Whether a write in place is asked for its own bytes only.
 pub(crate) fn finer_direct() -> bool {
-    if switches() { state(TURN.load(Relaxed)).0 } else { heap_level() == 2 }
-}
-
-/// Whether buffer objects made in card memory the CPU maps are written there, or as this turn
-/// has it.
-pub(crate) fn object_direct() -> bool {
-    !switches() || state(TURN.load(Relaxed)).1
+    heap_level() == 2
 }
 
 /// With each report of the card's times: what the frames of it ran with, then the next turn.
@@ -107,12 +95,11 @@ pub(crate) fn report() {
         return;
     }
     let tried = TRIED.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let (finer_direct, object_direct) = state(TURN.fetch_add(1, Relaxed));
+    TURN.fetch_add(1, Relaxed);
     match tried {
         Some(setting) => tracing::info!(setting, "light test (F12): the frames of this report ran with"),
         None => tracing::info!(
-            finer_direct = finer_direct && crate::heapfeed::direct_in_use(),
-            object_direct,
+            finer_direct = finer_direct() && crate::heapfeed::direct_in_use(),
             "a/b test (LARP_AB_TEST): the frames of this report ran with"
         ),
     }
@@ -120,18 +107,11 @@ pub(crate) fn report() {
 
 #[cfg(test)]
 mod ab_test_tests {
-    use super::{asked, level, state};
+    use super::{asked, level};
 
     #[test]
     fn the_direct_writes_have_three_levels() {
         assert_eq!([Some("0"), Some("1"), Some(" 2 "), Some("on"), None].map(level), [0, 1, 2, 1, 1]);
-    }
-
-    #[test]
-    fn four_turns_hold_every_pair_once() {
-        let turns: Vec<_> = (0..4).map(state).collect();
-        assert_eq!(turns, [(false, false), (true, false), (false, true), (true, true)]);
-        assert_eq!(state(4), state(0));
     }
 
     #[test]
