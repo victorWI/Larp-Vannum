@@ -681,6 +681,7 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   upscaler_sharpener: [
     { value: 'default', label: 'RCAS', matches: ['default', 'rcas'] },
     { value: 'cas', label: 'CAS' },
+    { value: 'nis', label: 'NIS' },
   ],
   frame_generation: [
     { value: 'default', label: 'Off', matches: ['default', 'off'] },

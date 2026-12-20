@@ -34,6 +34,7 @@ const TITLE_CASE: Values = {
   xess: 'XeSS',
   rcas: 'RCAS',
   cas: 'CAS',
+  nis: 'NIS',
   off: 'Off',
   on: 'On',
   boost: 'Boost',
