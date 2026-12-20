@@ -1,0 +1,152 @@
+/* Larp-Vannum's look, over VODKA's shell. Loaded last, so upstream's own
+ * files stay as they are and keep merging.
+ *
+ * One loud thing: the mark's coral to violet, on the mark and on Play only.
+ * Everything that is merely selected is raised, not coloured. */
+
+:root {
+  --r: 9px;
+  --r-in: 7px;
+  --radius-md: 16px;
+  --dusk: linear-gradient(100deg, #ff7a59, #c768a6 58%, #925cff);
+  --line: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+
+/* brand */
+.wordmark {
+  flex-direction: row;
+  align-items: center;
+  gap: 11px;
+  padding: 6px 10px 28px;
+}
+
+.wordmark-mark {
+  flex: none;
+  width: 30px;
+  height: 26px;
+}
+
+.wordmark-name {
+  font-style: normal;
+  font-weight: 720;
+  font-stretch: 108%;
+  font-size: 21px;
+  line-height: 1;
+  letter-spacing: -0.015em;
+  text-transform: none;
+}
+
+/* rail */
+.nav-item {
+  flex-basis: 40px;
+  height: 40px;
+  font-size: 14px;
+  font-weight: 560;
+}
+
+.nav-item[aria-selected="true"] {
+  font-weight: 640;
+}
+
+.nav-item[aria-selected="true"] > svg {
+  color: var(--fg);
+}
+
+.nav-pill {
+  background: var(--raise-hi);
+  color: var(--fg);
+  font-weight: 700;
+}
+
+.rail-update-btn {
+  min-height: 38px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* page */
+.page-title {
+  font-size: 32px;
+  font-weight: 720;
+  font-stretch: 104%;
+  letter-spacing: -0.022em;
+}
+
+.section-title,
+.adv-section-title,
+.adv-group-title,
+.drawer-section-label {
+  font-size: 15px;
+  font-weight: 660;
+  letter-spacing: -0.005em;
+  text-transform: none;
+  color: var(--fg);
+}
+
+.canvas-inner {
+  position: relative;
+}
+
+.hero-mark {
+  display: none;
+  position: absolute;
+  z-index: 0;
+  top: -22px;
+  inset-inline-end: 40px;
+  width: 176px;
+  height: 151px;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 96%);
+  mask-image: linear-gradient(to bottom, #000 30%, transparent 96%);
+}
+
+.app-frame:has(#tab-Play[aria-selected="true"]) .hero-mark {
+  display: block;
+}
+
+.canvas-inner > :not(.hero-mark) {
+  position: relative;
+  z-index: 1;
+}
+
+/* choices: raised, not coloured */
+.seg-btn[aria-checked="true"] {
+  background: var(--raise-hi);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.28);
+}
+
+.switch input:checked + .switch-track {
+  background: var(--fg);
+}
+
+.switch input:checked + .switch-track::after {
+  background: var(--bg);
+}
+
+/* Play, the one loud control */
+.actionbar {
+  border-top: 0;
+}
+
+.launch-group .btn.primary:not(.is-running, :disabled) {
+  background: var(--dusk);
+  background-size: calc(100% + 46px) 100%;
+  color: #170716;
+}
+
+.launch-group #launch-more.btn.primary:not(:disabled) {
+  background: #925cff;
+  color: #0d0320;
+}
+
+.launch-group .btn.primary:not(.is-running, :disabled):hover {
+  filter: brightness(1.08);
+  box-shadow: 0 8px 28px rgb(199 104 166 / 0.28);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}

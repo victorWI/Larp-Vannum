@@ -26,9 +26,11 @@
 //! at the launch by its environment variable and is in neither the file nor
 //! the menu (`larp_game::settings::Setting::at_launch`).
 
+mod autodetail;
 mod file;
 mod menu;
 mod panels;
+mod sweep;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -40,6 +42,7 @@ use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Tar
 #[cfg(test)]
 pub(crate) use menu::first_binding_row;
 pub(crate) use menu::{BACK_PADS, BackPads, PAD_BACK, RESET, SCRIPT_BACK, input_with_pad_ids, pointer, suspend};
+pub use sweep::start_test;
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input,
     input_with_keys,
@@ -359,6 +362,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
 /// The frame cap the title runs at, for the performance advisor's
 /// `FPS cap` limiter (`frame_rate`: ours, else the title's own; 0 none).
 fn note_frame_cap(fps: Option<f64>) {
+    autodetail::note_cap(fps.map_or(0, |v| v.round() as u32));
     larp_gpu::overlay::advisor::note_frame_cap(fps.map(|v| v.round() as u32));
 }
 
@@ -540,6 +544,51 @@ pub fn prepare_screen_effects(path: &Path) {
     }
 }
 
+/// Larp-Vannum: the defaults with the choices of `vannum-settings.ini`
+/// beside the executable put in, used only when there is no settings file.
+fn first_run_text(defaults: String) -> String {
+    let choices = std::env::current_exe()
+        .ok()
+        .and_then(|exe| std::fs::read_to_string(exe.with_file_name("vannum-settings.ini")).ok());
+    choices.map_or(defaults.clone(), |choices| with_choices(&defaults, &choices))
+}
+
+/// `defaults` with each `key = value` of `choices` in place of the key's
+/// `key = default` line. A key the defaults do not have is left out.
+fn with_choices(defaults: &str, choices: &str) -> String {
+    let choices: Vec<(&str, &str)> = choices
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with([';', '#', '[']))
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.trim(), value.trim()))
+        .collect();
+    let mut out = String::with_capacity(defaults.len());
+    for line in defaults.lines() {
+        let chosen = line
+            .strip_suffix(" = default")
+            .and_then(|key| choices.iter().find(|choice| choice.0 == key));
+        match chosen {
+            Some((key, value)) => out.push_str(&format!("{key} = {value}\n")),
+            None => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn first_run_choices_replace_only_default_lines_of_known_keys() {
+    let defaults = "; about = default\n[picture]\nupscaler = default\ntexture_detail = default\n";
+    let choices = "; ours\n[picture]\ntexture_detail = 2 levels down\nunknown = 1\n";
+    assert_eq!(
+        with_choices(defaults, choices),
+        "; about = default\n[picture]\nupscaler = default\ntexture_detail = 2 levels down\n"
+    );
+}
+
 /// Reads the settings file at `path`, writing it with its defaults first
 /// if there is none, and says in the log what it changes. Call before the
 /// title runs.
@@ -547,7 +596,7 @@ pub fn load(path: PathBuf) {
     let text = match read_settings(&path) {
         Ok(Some(text)) => text,
         Ok(None) => {
-            let text = file::default_text();
+            let text = first_run_text(file::default_text());
             match save(&path, None, &text) {
                 Ok(()) => println!(
                     "settings       {} written with its defaults",
@@ -952,9 +1001,11 @@ fn is_draw_scale_controlled(key: &str) -> bool {
 }
 
 fn draw_scale_value(opts: &[Opt]) -> Option<f64> {
-    opts.iter()
-        .find(|o| o.def.target == Target::DrawScale)
-        .and_then(Opt::written)
+    autodetail::scaled(
+        opts.iter()
+            .find(|o| o.def.target == Target::DrawScale)
+            .and_then(Opt::written),
+    )
 }
 
 /// The title's `base` for `key` with the draw distance `scale` in it:
@@ -1084,6 +1135,11 @@ pub unsafe fn applying(block: *mut u8) {
         } else {
             HDR_STEP.store(STEP_DONE, Ordering::Release);
         }
+    }
+    if first && larp_gpu::abtest::on() {
+        let own: Vec<_> = s.opts.iter().filter(|o| o.def.page == larp_game::settings::Page::Untested)
+            .filter_map(|o| Some(format!("{}={}", o.def.key, o.title?))).collect();
+        tracing::info!(values = own.join(" "), "settings: the title's own values at its first apply");
     }
     if first {
         println!(
@@ -1285,7 +1341,11 @@ pub unsafe fn asking(manager: usize) {
         // SAFETY: the caller's.
         unsafe { hdr_step(manager) };
     }
-    if !QUEUED.load(Ordering::Acquire) {
+    let detail_waits = autodetail::frame();
+    if larp_gpu::abtest::on() {
+        sweep::step();
+    }
+    if !QUEUED.load(Ordering::Acquire) && !detail_waits {
         return;
     }
     #[cfg(feature = "diagnostics")]
@@ -1313,7 +1373,10 @@ pub unsafe fn asking(manager: usize) {
     };
     let mut given = Vec::new();
     let mut live_frame_rate = None;
-    let mut recalc_draw_scale = false;
+    let mut recalc_draw_scale = autodetail::take_due();
+    if recalc_draw_scale {
+        given.push("draw_scale (auto detail)".to_owned());
+    }
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;

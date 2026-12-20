@@ -1,4 +1,3 @@
-import { renderSubviewLink } from './settings/links'
 import { bindingConflicts } from './settings/bindings'
 import { backendText } from '../backend-text'
 import {
@@ -186,7 +185,7 @@ async function refreshBindings(notify = false): Promise<void> {
   } finally {
     if (revision === state.bindingsRevision) {
       state.bindingsLoading = false
-      if (state.tab === 'Settings' && (state.settingsTab === 'controls' || state.settingsTab === 'keybinds' || state.search || state.changedOnly)) {
+      if (state.tab === 'Settings' && (state.settingsTab === 'keybinds' || state.search || state.changedOnly)) {
         views.drawSettingsTabContent()
       } else if (state.tab === 'Settings') views.syncSettingsCounts()
     }
@@ -302,13 +301,12 @@ function renderBindingSwitch(key: keyof Bindings, label: string, description = '
     </div>`
 }
 
-function renderKeybindsTab(bindingsOnly = true): string {
+function renderKeybindsTab(): string {
   if (state.bindingsLoading && !state.bindingsState) {
     return `<div class="empty-state">${tx('Loading bindings.ini…')}</div>`
   }
   if (!state.bindingsState) {
-    return `${bindingsOnly ? '' : renderSubviewLink('keybinds')}
-      <div class="empty-state">${esc(state.bindingsError ? backendText(state.bindingsError) : t('Could not load bindings.ini.'))}
+    return `<div class="empty-state">${esc(state.bindingsError ? backendText(state.bindingsError) : t('Could not load bindings.ini.'))}
       <div style="margin-top:10px"><button type="button" class="btn sm" data-action="reload-bindings">${icons.refresh}<span>${tx('Retry')}</span></button></div>
     </div>`
   }
@@ -401,41 +399,33 @@ function renderKeybindsTab(bindingsOnly = true): string {
     })
     .join('')
 
-  const disabledNotice = b.enabled === false
-    ? `<div class="experimental-warning" role="note">
-        <strong>${tx('Keyboard and mouse')}</strong>
-        ${tx('Native input')} · ${tx('Off')} (<bdi dir="ltr">bindings.ini · Enabled = 0</bdi>)
-      </div>`
-    : ''
-  if (bindingsOnly) return `${disabledNotice}
+  return `
     <div class="kb-toolbar">
       <div class="kb-toolbar-meta">
         <span id="kb-toolbar-path" class="kb-toolbar-path" title="${esc(state.bindingsSource?.path ?? '')}">${esc(state.bindingsSource?.path || 'bindings.ini')}${state.bindingsSource?.digest ? '' : tx(' (will be created on edit)')}</span>
-        <span class="kb-toolbar-hint">${tx('Click any key to rebind with keyboard or mouse. Press Esc to cancel.')}</span>
+        <span class="kb-toolbar-hint">${tx('Click any binding to rebind with keyboard, mouse buttons (LMB–MB5), or scroll wheel. Esc cancels capture.')}</span>
       </div>
       <button type="button" class="btn sm ghost" data-action="reload-bindings" title="${tx('Reload bindings.ini from disk')}">
         ${icons.refresh}<span>${tx('Reload')}</span>
       </button>
     </div>
 
-    ${groupsHtml}`
-
-  return `${disabledNotice}<div class="adv-section">
-      <h3 class="adv-section-title">${tx('Mouse')}</h3>
+    <div class="adv-section">
+      <h3 class="adv-section-title">${tx('Mouse, Aim & Sprint')}</h3>
       <div class="flat-rows">
-        ${renderBindingSwitch('nativeAim', 'Raw mouse aim',
-          'Raw PC mouse aiming without controller acceleration.')}
+        ${renderBindingSwitch('nativeAim', 'Native 1:1 Mouse Aim',
+          'Hooks the game camera for raw 1:1 mouse input without stick acceleration.')}
 
         <div class="setting-row" data-row-key="aimSensitivity">
           <div class="setting-info">
-            <div class="setting-label-row"><label class="setting-label" id="kb-label-aimSensitivity" for="kb-range-aimSensitivity">${tx('Aim sensitivity')}</label></div>
-            <p class="setting-desc">${tx('Mouse aim speed when Native 1:1 Aim is on.')}</p>
+            <div class="setting-label-row"><label class="setting-label" id="kb-label-aimSensitivity" for="kb-range-aimSensitivity">${tx('1:1 Aim Sensitivity')}</label></div>
+            <p class="setting-desc">${tx('Radians per mouse count when Native 1:1 Aim is enabled (default 0.0015).')}</p>
           </div>
           <div class="setting-control-cell">
             <div class="kb-sens-control">
               <input type="range" class="slider-input" id="kb-range-aimSensitivity" data-kb-range="aimSensitivity" min="0.0001" max="0.01" step="0.0001"
                 value="${Math.min(0.01, Math.max(0.0001, b.aimSensitivity))}" style="--fill:${aimSliderPct}%">
-              <input type="number" class="input num" id="kb-num-aimSensitivity" aria-labelledby="kb-label-aimSensitivity" data-kb-num="aimSensitivity" min="0.00005" max="0.05" step="0.00005"
+              <input type="number" class="input num" id="kb-num-aimSensitivity" aria-labelledby="kb-label-aimSensitivity" data-kb-num="aimSensitivity" min="0.00005" max="0.05" step="0.0001"
                 value="${b.aimSensitivity}">
             </div>
           </div>
@@ -443,8 +433,8 @@ function renderKeybindsTab(bindingsOnly = true): string {
 
         <div class="setting-row" data-row-key="sensitivity">
           <div class="setting-info">
-            <div class="setting-label-row"><label class="setting-label" id="kb-label-sensitivity" for="kb-range-sensitivity">${tx('Weapon wheel sensitivity')}</label></div>
-            <p class="setting-desc">${tx('Mouse look speed in menus, weapon wheel, or when Native Aim is off.')}</p>
+            <div class="setting-label-row"><label class="setting-label" id="kb-label-sensitivity" for="kb-range-sensitivity">${tx('Stick Look Sensitivity')}</label></div>
+            <p class="setting-desc">${tx('Fallback right-stick deflection per pixel when Native Aim is off or in weapon wheel (default 0.135).')}</p>
           </div>
           <div class="setting-control-cell">
             <div class="kb-sens-control">
@@ -456,57 +446,53 @@ function renderKeybindsTab(bindingsOnly = true): string {
           </div>
         </div>
 
-        ${renderBindingSwitch('invertY', 'Invert Y axis')}
+        ${renderBindingSwitch('invertY', 'Invert Y-Axis')}
 
-        ${renderBindingSwitch('menuMouse', 'Mouse cursor in menus',
-          'Use your mouse to click menus and drag the map.')}
+        ${renderBindingSwitch('menuMouse', 'Menu & Map Mouse Cursor',
+          'Enables hover selection, left/right click, wheel scroll, and map dragging with the mouse.')}
 
-        ${renderBindingSwitch('wheelWeaponSwitch', 'Scroll wheel switches weapons',
-          'Scroll wheel cycles weapons on foot and in the Weapon Wheel.')}
-
-      </div>
-    </div>
-    <div class="adv-section">
-      <h3 class="adv-section-title">${tx('Keyboard')}</h3>
-      <div class="flat-rows">
-        ${renderSubviewLink('keybinds')}
         <div class="setting-row" data-row-key="prompts">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">${tx('Button icons')}</span></div>
+            <div class="setting-label-row"><span class="setting-label">${tx('On-Screen Button Prompts')}</span></div>
           </div>
           <div class="setting-control-cell">
-            ${renderChoices('kb-prompts', 'prompts', 'Button icons', b.prompts, promptStyleOptions)}
+            ${renderChoices('kb-prompts', 'prompts', 'On-Screen Button Prompts', b.prompts, promptStyleOptions)}
           </div>
         </div>
 
-        ${renderBindingSwitch('nativeActions', 'Extra PC keys',
-          'Adds dedicated keys for actions a controller shares on one button, such as headlights and diving.')}
+        ${renderBindingSwitch('nativeActions', 'Native PC Actions',
+          'Use the game’s keyboard controls for driving and other actions.')}
 
         ${renderBindingSwitch(autoPadLayoutControl.key, autoPadLayoutControl.label, autoPadLayoutControl.description)}
 
-        ${renderBindingSwitch('keyboardDriving', 'Keyboard vehicle controls',
-          'Enables PC driving and flight controls. Press F5 in game to toggle.')}
+        ${renderBindingSwitch('wheelWeaponSwitch', 'Scroll-Wheel Weapon Switch',
+          'Scroll wheel cycles weapons on foot and items inside the Weapon Wheel (Map zoom and Menus unaffected).')}
+
+        ${renderBindingSwitch('keyboardDriving', 'Per-Seat Keyboard Driving & Aircraft',
+          'W/S gas and brake, Space for handbrake, boat jump or cinematic Auto Drive. In flight, W/S control throttle, Shift/Ctrl pitch, Q/E yaw and G landing gear. F5 toggles keyboard driving.')}
 
         <div class="setting-row" data-row-key="vehicleAutoCenter">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">${tx('Vehicle camera auto-center')}</span></div>
-            <p class="setting-desc">${tx('Recenters the car camera after moving the mouse. F8 toggles.')}</p>
+            <div class="setting-label-row"><span class="setting-label">${tx('Vehicle Camera Auto-Center')}</span></div>
+            <p class="setting-desc">${tx('Auto keeps the camera free for 1.5 seconds after mouse movement. Press F8 to switch modes.')}</p>
           </div>
           <div class="setting-control-cell">
-            ${renderChoices('kb-autocenter', 'vehicleAutoCenter', 'Vehicle camera auto-center', b.vehicleAutoCenter, autoCenterOptions)}
+            ${renderChoices('kb-autocenter', 'vehicleAutoCenter', 'Vehicle Camera Auto-Center', b.vehicleAutoCenter, autoCenterOptions)}
           </div>
         </div>
 
         <div class="setting-row" data-row-key="sprintMode">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">${tx('Sprint input')}</span></div>
+            <div class="setting-label-row"><span class="setting-label">${tx('Sprint Mode')}</span></div>
           </div>
           <div class="setting-control-cell">
-            ${renderChoices('kb-sprint', 'sprintMode', 'Sprint input', b.sprintMode, sprintModeOptions)}
+            ${renderChoices('kb-sprint', 'sprintMode', 'Sprint Mode', b.sprintMode, sprintModeOptions)}
           </div>
         </div>
       </div>
-    </div>`
+    </div>
+
+    ${groupsHtml}`
 }
 
 function handleBindingClick(button: HTMLButtonElement): boolean {
@@ -535,11 +521,11 @@ function handleBindingClick(button: HTMLButtonElement): boolean {
   } else if (button.dataset.kbSprint && state.bindingsState) {
     state.bindingsState.sprintMode = button.dataset.kbSprint as SprintMode
     views.drawSettingsTabContent()
-    void persistBindings(t('Sprint input saved'))
+    void persistBindings(t('Sprint mode saved'))
   } else if (button.dataset.kbPrompts && state.bindingsState) {
     state.bindingsState.prompts = button.dataset.kbPrompts as PromptStyle
     views.drawSettingsTabContent()
-    void persistBindings(t('Button icons saved'))
+    void persistBindings(t('Button prompts saved'))
   } else if (button.dataset.kbAutocenter && state.bindingsState) {
     state.bindingsState.vehicleAutoCenter = button.dataset.kbAutocenter as AutoCenterMode
     views.drawSettingsTabContent()

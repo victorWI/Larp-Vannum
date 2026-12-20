@@ -19,14 +19,7 @@ fn windows_check_ids_and_fix_metadata() {
         check_gpu(&facts),
         check_driver(&facts).unwrap(),
         check_preset(&facts, "series-x", "default").unwrap(),
-        pagefile::pagefile_check(&pagefile::Snapshot {
-            raw: Result::Ok(pagefile::RawValue::multi_sz(Vec::new())),
-            facts: pagefile::Facts { ram_mib: 8 * 1024, volumes: Vec::new() },
-            backup: None,
-            boot: 0,
-            existing: None,
-            system_drive: 'C',
-        }),
+        pagefile_check(&facts, Some(String::new())),
         cpu_check("Unsupported CPU".into()),
         nvprofile_check(Some(2)),
         gpu_pref_check(Some("GpuPreference=1;")),
@@ -45,8 +38,7 @@ fn windows_check_ids_and_fix_metadata() {
             ("gpu", Ok, None, false, false),
             ("driver", Warn, Some("Get the latest driver"), false, false),
             ("preset", Warn, Some("Apply recommended"), false, false),
-            // No drive in the fixture can take a pagefile: guidance only.
-            ("pagefile", Bad, None, false, false),
+            ("pagefile", Bad, Some("Set to System Managed"), true, true),
             ("cpu", Bad, None, false, false),
             ("nvprofile", Warn, Some("Apply NVIDIA profile"), true, false),
             (
@@ -84,17 +76,7 @@ fn unknown_or_satisfied_probes_do_not_offer_system_changes() {
         (hags_check(None), Status::Info),
         (gpu_pref_check(Some("GpuPreference=2;")), Status::Ok),
         (gpu_pref_check(None), Status::Info),
-        (
-            pagefile::pagefile_check(&pagefile::Snapshot {
-                raw: Ok(pagefile::RawValue::Absent),
-                facts: pagefile::Facts::default(),
-                backup: None,
-                boot: 0,
-                existing: None,
-                system_drive: 'C',
-            }),
-            Status::Info,
-        ),
+        (pagefile_check(&facts, None), Status::Info),
     ] {
         assert_eq!(check.status, expected, "{}", check.id);
         assert_eq!((check.fix, check.admin, check.reboot), (None, false, false));
@@ -138,8 +120,10 @@ fn only_system_fix_ids_are_authorized_and_only_two_require_a_runner() {
         }
         assert!(setup_fix("gpupref", &invalid).is_err());
         assert!(setup_fix("nvprofile", &invalid).is_err());
-        assert!(setup_fix("pagefile", &invalid).is_err());
-        assert!(setup_fix("dxr", &invalid).is_err());
+        assert!(matches!(
+            setup_fix("pagefile", &invalid),
+            Ok(SetupFix::Pagefile)
+        ));
         assert!(matches!(setup_fix("hags", &invalid), Ok(SetupFix::Hags)));
         assert!(matches!(
             setup_fix("shaders", &invalid),

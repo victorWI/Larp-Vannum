@@ -3378,6 +3378,12 @@ mod thin;
 pub use thin::{set_stream_topology, update_dstorage_pressure};
 pub(crate) use thin::{DetileQueued, WorkerSlot, pack_owner, unpack_owner};
 
+/// Larp-Vannum (`crate::abtest`): more translators than the usual for the next report, or the
+/// usual; whether the run has more to switch.
+pub(crate) fn try_more_translators(more: bool) -> bool {
+    thin::on() && thin::try_more(more).is_some()
+}
+
 /// Configured Windows priority of the list translators, without starting them.
 pub fn translator_priority() -> i32 {
     thin::priority()

@@ -374,6 +374,24 @@ static COPY_WAITS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomi
 /// call of its own) and its fence signals.
 static COPY_COUNTS: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 2] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2 * COPY_CLASSES + 2];
+/// By [`CopyClass`], since the last line: waits for the copy queue put on a host queue with
+/// such copies among what it waits for, and of them those with no other class; then the waits
+/// the copy queue itself was told for tile mappings on the graphics queue.
+static WAITED_FOR: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 1] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2 * COPY_CLASSES + 1];
+/// The classes (a bit each) sent since the last wait.
+static SINCE_WAIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn note_wait_for_copies() {
+    let classes = SINCE_WAIT.swap(0, Ordering::Relaxed);
+    for class in (0..COPY_CLASSES).filter(|c| classes & (1 << c) != 0) {
+        WAITED_FOR[class].fetch_add(1, Ordering::Relaxed);
+        if classes == 1 << class {
+            WAITED_FOR[COPY_CLASSES + class].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 const COPY_LIST_COUNT: usize = 2 * COPY_CLASSES;
 const COPY_SIGNAL_COUNT: usize = 2 * COPY_CLASSES + 1;
 
@@ -497,6 +515,28 @@ impl<L> CopyBatch<L> {
     }
 }
 
+/// Behind the copies of a list on the graphics queue: the next lists there read what they
+/// wrote, as any kind of buffer, with no barrier of their own for it (on the copy queue the
+/// fence did this).
+fn after_copies_in_line(list: &ID3D12GraphicsCommandList) {
+    let Ok(list7) = list.cast::<ID3D12GraphicsCommandList7>() else {
+        return;
+    };
+    let global = D3D12_GLOBAL_BARRIER {
+        SyncBefore: D3D12_BARRIER_SYNC_COPY,
+        SyncAfter: D3D12_BARRIER_SYNC_ALL,
+        AccessBefore: D3D12_BARRIER_ACCESS_COPY_DEST,
+        AccessAfter: D3D12_BARRIER_ACCESS_COMMON,
+    };
+    let group = D3D12_BARRIER_GROUP {
+        Type: D3D12_BARRIER_TYPE_GLOBAL,
+        NumBarriers: 1,
+        Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: &raw const global },
+    };
+    // SAFETY: an open direct list of ours; the barrier outlives the call.
+    unsafe { list7.Barrier(&[group]) };
+}
+
 impl CopyBatch {
     fn record<R: std::borrow::Borrow<ID3D12Resource>>(&mut self, host: &Host, copies: &[CopyUp<R>], behind_tiles: bool) {
         let _zone = larp_tracy::zone!("copy_send");
@@ -517,7 +557,11 @@ impl CopyBatch {
 
     fn publish(&mut self, host: &Host, number: u64) {
         self.flush(host, number);
-        host.signal_copies();
+        // In line, only the compute queue ever waits for the fence, and signals it first
+        // ([`Host::behind_copies`]).
+        if !crate::queues::uploads_in_line() {
+            host.signal_copies();
+        }
     }
 
     fn flush(&mut self, host: &Host, number: u64) {
@@ -529,6 +573,11 @@ impl CopyBatch {
             // Include mappings made by both sparse and poolheap in one wait.
             if behind_tiles {
                 host.copies_behind_tiles();
+            }
+            let in_line = crate::queues::uploads_in_line();
+            if in_line {
+                after_copies_in_line(&list);
+                crate::cardzones::layer_close(&list);
             }
             // SAFETY: one open copy list on its own lease, retained below.
             let sent = unsafe {
@@ -542,9 +591,10 @@ impl CopyBatch {
                 fail_hr(e.code(), format_args!("copies could not be sent on the copy queue ({e})"));
             }
             keep_copy(number, (lease, list), zeros);
-            for (counter, count) in COPY_COUNTS.iter().zip(counts) {
+            for (i, (counter, count)) in COPY_COUNTS.iter().zip(counts).enumerate() {
                 if count != 0 {
                     counter.fetch_add(count, Ordering::Relaxed);
+                    SINCE_WAIT.fetch_or(1 << (i / 2), Ordering::Relaxed);
                 }
             }
             COPY_COUNTS[COPY_LIST_COUNT].fetch_add(1, Ordering::Relaxed);
@@ -774,6 +824,25 @@ pub(crate) fn copy_line(frames: f64) {
     let mb = |v: u64| v as f64 / 1e6 / frames;
     let class = |k: CopyClass| (n(c[2 * k as usize]), mb(c[2 * k as usize + 1]));
     let [h, o, t, w] = [CopyClass::Heap, CopyClass::Object, CopyClass::Taken, CopyClass::Pieces].map(class);
+    let f: [u64; 2 * COPY_CLASSES + 1] = std::array::from_fn(|i| WAITED_FOR[i].swap(0, Ordering::Relaxed));
+    if crate::cardzones::times() {
+        let part = |k: CopyClass| format!("{:.2} ({:.2} for nothing else)", n(f[k as usize]), n(f[COPY_CLASSES + k as usize]));
+        tracing::info!(
+            "waits for the copy queue (LARP_CARD_TIMES), per frame: {:.2}, for copies of the fed graphics heap {}, of buffer \
+             objects {}, of taken buffers {}, of pieces {}; the copy queue's own waits for tile mappings {:.2}; \
+             MB copied: heap {:.2}, objects {:.2}, taken {:.2}, pieces {:.2}",
+            n(waits[1]),
+            part(CopyClass::Heap),
+            part(CopyClass::Object),
+            part(CopyClass::Taken),
+            part(CopyClass::Pieces),
+            n(f[2 * COPY_CLASSES]),
+            h.1,
+            o.1,
+            t.1,
+            w.1,
+        );
+    }
     tracing::debug!(
         "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
          ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
@@ -3116,10 +3185,15 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         })?;
         let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let compute_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-        let copy_queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-            Type: D3D12_COMMAND_LIST_TYPE_COPY,
-            ..Default::default()
-        })?;
+        // In line, the copies' queue is the graphics queue itself.
+        let copy_queue: ID3D12CommandQueue = if crate::queues::uploads_in_line() {
+            queue.clone()
+        } else {
+            device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                Type: D3D12_COMMAND_LIST_TYPE_COPY,
+                ..Default::default()
+            })?
+        };
         let copy_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let tiles_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let event = CreateEventW(None, false, false, None)?;
@@ -5381,10 +5455,11 @@ fn trim_idle_bind_spares() {
         return;
     }
     let figures = crate::cardmem::figures();
-    let over = figures.is_some_and(|f| f.budget != 0 && f.used > f.target());
+    let reload = crate::cardmem::reloading();
+    let over = reload || figures.is_some_and(|f| f.budget != 0 && f.used > f.target());
     let pressure = if !PRESSURE.swap(over, Ordering::Relaxed) || !over {
         TrimPressure::Calm
-    } else if figures.is_some_and(|f| f.over_budget()) {
+    } else if reload || figures.is_some_and(|f| f.over_budget()) {
         TrimPressure::OverBudget
     } else {
         TrimPressure::Target
@@ -6405,6 +6480,9 @@ impl HeapScatter {
     /// Under the submission lock. Preserve last-writer-wins across drains
     /// when the earlier one went to graphics and this one uses the copy queue.
     fn before_heap_copy(&self, host: &Host) {
+        if crate::queues::uploads_in_line() {
+            return;
+        }
         let fence = &host.fences[crate::queues::GRAPHICS];
         wait_for_scatter(
             &self.waited,
@@ -10930,7 +11008,12 @@ impl Host {
             None => self.closed_list(crate::allocators::COPY)?,
         };
         match crate::submitzones::host(|| crate::allocators::open(crate::allocators::COPY, &list)) {
-            Ok(lease) => Some((lease, list)),
+            Ok(lease) => {
+                if crate::queues::uploads_in_line() {
+                    crate::cardzones::layer(&list, true, "layer: uploads in line");
+                }
+                Some((lease, list))
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "copy queue: no list");
                 None
@@ -11027,6 +11110,11 @@ impl Host {
     /// under the lock of [`Host::copy_waited`], so that whatever any thread
     /// sends to the queue after it returns is behind the copies.
     fn behind_copies(&self, queue: usize) {
+        if queue == crate::queues::GRAPHICS && crate::queues::uploads_in_line() {
+            // The copies are on this very queue, ahead of what is sent from here on.
+            SLAB_ZEROS_UNWAITED.store(false, Ordering::Relaxed);
+            return;
+        }
         self.signal_copies();
         let value = self.copy_sent.load(Ordering::Acquire);
         let mut waited = self.copy_waited.lock().unwrap_or_else(|e| e.into_inner());
@@ -11040,6 +11128,7 @@ impl Host {
         COPY_WAITS[0].fetch_add(1, Ordering::Relaxed);
         // SAFETY: a plain query.
         if unsafe { self.copy_fence.GetCompletedValue() } >= value {
+            SINCE_WAIT.store(0, Ordering::Relaxed);
             return;
         }
         // SAFETY: our queue and the copy queue's fence, at a value whose
@@ -11048,6 +11137,7 @@ impl Host {
             fail_hr(e.code(), format_args!("a host queue could not be told to wait for the copy queue ({e})"));
         }
         COPY_WAITS[1].fetch_add(1, Ordering::Relaxed);
+        note_wait_for_copies();
         crate::cardzones::behind(queue, crate::cardzones::WAIT_COPY);
     }
 
@@ -13275,6 +13365,10 @@ impl Host {
     /// queue's wait for the copy queue ([`Host::behind_copies`]) is for a
     /// signal the copy queue got before or gets behind this.
     fn copies_behind_tiles(&self) {
+        if crate::queues::uploads_in_line() {
+            // The mappings were made on this very queue, ahead of the copies.
+            return;
+        }
         let value = self.tiles_sent.load(Ordering::Relaxed);
         if value <= self.tiles_waited.load(Ordering::Relaxed) {
             return;
@@ -13290,6 +13384,7 @@ impl Host {
             fail_hr(e.code(), format_args!("the copy queue could not be told to wait for the tile mappings ({e})"));
         }
         crate::pieces::copies_waited();
+        WAITED_FOR[2 * COPY_CLASSES].fetch_add(1, Ordering::Relaxed);
     }
 
     /// The title's waits put a submission to host queue `queue` behind the
@@ -13828,7 +13923,8 @@ impl Host {
                 self.small_send(this_submission, prelude_sends.as_mut(), &mut copy_batch);
             }
             // Only large DMA is worth starting during CPU preparation.
-            if copy_batch.flush_early() {
+            // (In line nothing runs ahead of the lists for it: one list is enough.)
+            if copy_batch.flush_early() && !crate::queues::uploads_in_line() {
                 copy_batch.publish(self, this_submission);
             }
         }
@@ -17825,6 +17921,7 @@ impl Host {
         match made {
             Ok(()) => buffer.inspect(|b| {
                 crate::hostmem::committed(pool, &heap, b);
+                crate::residency_priority::set_resource(&self.device, b, crate::residency_priority::Priority::Low);
                 note_buffer("read-back", b, size);
             }),
             Err(e) => {
@@ -17897,6 +17994,7 @@ impl Host {
             Ok(()) => Some((
                 buffer.inspect(|b| {
                     crate::hostmem::committed(pool, &heap, b);
+                    crate::residency_priority::set_resource(&self.device, b, crate::residency_priority::Priority::Low);
                     note_buffer("upload", b, size);
                 })?,
                 data.cast(),
@@ -19722,6 +19820,7 @@ impl Host {
             Ok(()) => Some((
                 buffer.inspect(|b| {
                     crate::hostmem::committed(pool, &heap, b);
+                    crate::residency_priority::set_resource(&self.device, b, crate::residency_priority::Priority::Low);
                     note_buffer("shared", b, size);
                 })?,
                 data.cast(),
@@ -19753,7 +19852,13 @@ impl Host {
                     size_of_val(&options) as u32,
                 )
             };
-            asked.is_ok() && options.GPUUploadHeapSupported.as_bool()
+            let supported = asked.is_ok() && options.GPUUploadHeapSupported.as_bool();
+            tracing::info!(
+                supported,
+                "host device: memory of the card that the processor writes to (GPU upload heaps: a recent Windows 11, \
+                 and Resizable BAR on)"
+            );
+            supported
         })
     }
 
@@ -19829,6 +19934,7 @@ impl Host {
             Ok(()) => Some((
                 buffer.inspect(|b| {
                     crate::hostmem::committed(pool, &heap, b);
+                    crate::residency_priority::set_resource(&self.device, b, crate::residency_priority::Priority::Elevated);
                     note_buffer("mapped in the card's memory", b, size);
                 })?,
                 data.cast(),
@@ -19881,6 +19987,7 @@ impl Host {
         match made {
             Ok(()) => buffer.inspect(|b| {
                 crate::hostmem::committed(pool, &heap, b);
+                crate::residency_priority::set_resource(&self.device, b, crate::residency_priority::Priority::Elevated);
                 note_buffer("unordered access", b, size);
             }),
             Err(e) => {
@@ -19933,6 +20040,7 @@ impl Host {
                 ).map(|()| {
                     if let Some(buffer) = &buffer {
                         crate::hostmem::committed(Pool::Copies, &heap, buffer);
+                        crate::residency_priority::set_resource(&self.device, buffer, crate::residency_priority::Priority::Elevated);
                         note_buffer("unordered access", buffer, size);
                     }
                 })
@@ -20005,6 +20113,7 @@ impl Host {
             }
         };
         crate::hostmem::heap(pool, &heap);
+        crate::residency_priority::set_heap(&self.device, &heap, crate::residency_priority::Priority::Elevated);
         let buffer = self.uav_buffer_from(&heap, 0, size)?;
         note_buffer("unordered access, over a heap of its own", &buffer, size);
         Some((buffer, heap))
@@ -20054,6 +20163,7 @@ impl Host {
             return None;
         }
         crate::hostmem::heap(pool, &heap);
+        crate::residency_priority::set_heap(&self.device, &heap, crate::residency_priority::Priority::Elevated);
         note_buffer("unordered access, over a heap of its own the CPU maps", &buffer, size);
         Some((buffer, heap, data.cast()))
     }

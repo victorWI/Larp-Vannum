@@ -1,0 +1,60 @@
+name: Tests of our changes
+
+# Started by hand: it compiles the crates again and costs build minutes.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo test --locked -p larp preset
+      - run: cargo test --locked -p larp-gpu --lib cardmem
+      - run: cargo test --locked -p larp-gpu --lib pager
+      - run: cargo test --locked -p larp-gpu --lib residency_priority
+      - run: cargo test --locked -p larp-gpu --lib the_environment_leaves_out_runtime_knobs
+      - run: cargo test --locked -p larp-gpu --lib overlay
+      - run: cargo test --locked -p larp-gpu --lib first_tops
+      - run: cargo test --locked -p larp-gpu --lib uploads_in_line
+      - run: cargo test --locked -p larp-gpu --lib host::copy
+      - run: cargo test --locked -p larp-gpu --lib spread_updates
+      - run: cargo test --locked -p larp-gpu --lib pipeline_banner
+      - run: cargo test --locked -p larp-gpu --lib pipeline_progress
+      - run: cargo test --locked -p larp-gpu --lib ab_test
+      - run: cargo test --locked -p larp-gpu --lib vannum
+      - run: cargo test --locked -p larp-gpu --lib light_program
+      - run: cargo test --locked -p larp-gpu --lib no_switch_of
+      - run: cargo test --locked -p larp-shader --lib
+      - run: cargo test --locked -p larp-shader --test key
+      - run: cargo test --locked -p larp-gpu --lib heapfeed
+      - run: cargo test --locked -p larp-gpu --lib objdirect
+      - run: cargo test --locked -p larp-gpu --lib vendor
+      - run: cargo test --locked -p larp-gpu --lib poolheap
+
+  menu-and-launcher:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo test --locked -p larp-hle --lib settings
+      - run: cargo test --locked -p larp-hle --lib inflate_cache
+      - run: cargo test --locked -p larp-hle --lib first_run_choices
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@11.21.0
+      - run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+          pnpm test
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml contract
+        working-directory: launcher

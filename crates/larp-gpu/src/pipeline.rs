@@ -283,6 +283,22 @@ impl Translated {
 }
 
 impl Shader {
+    /// The same program with `translated` as its translation ([`sorts`]): not in the table of
+    /// containers, and without the container, so that nothing looks for it in the cache.
+    fn with_translation(of: &Shader, translated: Translated) -> Shader {
+        Shader {
+            stage: of.stage,
+            hash: of.hash.clone(),
+            cull: of.cull,
+            container: Vec::new(),
+            builder_spilled: OnceLock::from(false),
+            compile_started: Default::default(),
+            translated: OnceLock::from(Some(translated)),
+            unreplaced: OnceLock::new(),
+            quad: OnceLock::new(),
+        }
+    }
+
     /// Returns whether this compute shader has a spilled user-data table
     /// (console ray-tracing structure builder), caching the result (#1700).
     pub(crate) fn is_builder_spilled(&self) -> bool {
@@ -983,6 +999,8 @@ struct Pipeline {
     quad: OnceLock<Arc<make::Pending>>,
     /// One of the ray-tracing structure builder's ([`of_builder`]): never made nor run.
     builder: bool,
+    /// Its place among the light programs that have other translations ([`sorts`]).
+    light: Option<u8>,
 }
 const _: () = assert!(offset_of!(Pipeline, packet) == 0x10);
 
@@ -1035,7 +1053,12 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     if this.is_null() {
         return None;
     }
-    make::ready(&pipeline(this).host)
+    let p = pipeline(this);
+    let usual = make::ready(&p.host)?;
+    match p.light {
+        None => Some(usual),
+        Some(place) => Some(sorts::picked(place, &p.shaders[0], usual)),
+    }
 }
 
 /// Non-blocking peek of a title pipeline's host pipeline for read-only draw
@@ -1245,12 +1268,17 @@ fn hand_out(
         make::created(host)
     };
     let quad = OnceLock::new();
+    let light = sorts::place(&shaders);
+    if let Some(place) = light {
+        sorts::created(place, &shaders[0]);
+    }
     let pipeline = Box::new(Pipeline {
         object: Object::new(&FUNCTIONS),
         packet: [0; 8],
         host,
         quad,
         builder,
+        light,
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),
     });
@@ -1415,6 +1443,7 @@ pub(crate) mod host;
 pub(crate) mod samplers;
 mod make;
 mod manifest;
+pub(crate) mod sorts;
 
 pub use host::compiler_guard::with_offline_shader;
 

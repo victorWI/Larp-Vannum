@@ -26,9 +26,9 @@ function fixture() {
   const label = {}, dot = {}
   const state = {
     requiredSetupFailure: () => undefined, pathFields, gameTabPathKeys, pathStates: { cacheDir: { state: 'missing', detail: 'Not set' } },
-    config: { paths: { cacheDir: input.value } }, ready: false, pathsReady: () => true,
+    config: { paths: { cacheDir: input.value } }, ready: false, pathsReady: () => true, runtimesWanted: () => false,
     updateInstalling: false, updateRevision: 0, cacheEdit: undefined, capturingBind: null, capturedButton: null,
-    tab: 'Settings', settingsTab: 'launcher', HTMLElement, icons: {}, t: String, tx: String, esc: String, backendText: String,
+    tab: 'Settings', settingsTab: 'folders', HTMLElement, icons: {}, t: String, tx: String, esc: String, backendText: String,
     el: id => ({ 'path-cacheDir': input, 'open-cache': button, 'path-state-cacheDir': label, 'path-dot-cacheDir': dot })[id],
     app: { addEventListener(type, handler) { events[type] = handler } },
     document: { addEventListener(type, handler) { capture[type] = handler }, querySelectorAll: () => [] },

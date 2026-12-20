@@ -26,7 +26,7 @@ export function renderLauncherRows(): string {
     ${state.boot?.platform?.shortcut === false ? '' : `<div class="setting-row" data-row-key="desktopShortcut">
       <div class="setting-info">
         <span class="setting-label" id="shortcut-label">${tx('Desktop shortcut')}</span>
-        <p class="setting-desc">${tx('Creates a shortcut that launches straight into the game.')}</p>
+        <p class="setting-desc">${tx('One click starts the game with these settings, without opening the launcher.')}</p>
       </div>
       <div class="setting-control-cell shortcut-actions" role="group" aria-labelledby="shortcut-label">
         <button type="button" class="btn sm" id="shortcut-create" data-shortcut="create"${disabled}>${tx('Create shortcut')}</button>
@@ -62,8 +62,8 @@ export async function setWindowPreference(input: HTMLInputElement, value = input
 
 function shortcutMessage(result: CreateShortcutResult | RemoveShortcutResult): string {
   switch (result) {
-    case 'created': return t('Shortcut "VODKA" created on the desktop')
-    case 'updated': return t('Shortcut "VODKA" updated on the desktop')
+    case 'created': return t('Shortcut "Vannum" created on the desktop')
+    case 'updated': return t('Shortcut "Vannum" updated on the desktop')
     case 'removed': return t('Desktop shortcut removed')
     case 'absent': return t('No quick-play shortcut found')
   }

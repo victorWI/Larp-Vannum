@@ -14,6 +14,7 @@ mod inspect;
 mod mips;
 mod mods;
 mod pieces;
+mod preset;
 mod rain;
 mod record_room;
 mod run;
@@ -288,6 +289,8 @@ enum Console {
 }
 
 fn main() -> Result<()> {
+    // Larp-Vannum: before anything reads a variable or starts a thread.
+    let preset = preset::apply();
     #[cfg(windows)]
     tune_allocator();
     larp_gpu::overlay::set_version(env!("CARGO_PKG_VERSION"));
@@ -321,6 +324,7 @@ fn main() -> Result<()> {
         build = std::hint::black_box(BUILD_ID),
         "vodka build"
     );
+    preset.log();
     larp_tracy::thread_name("larp-main");
     larp_tracy::wait_for_profiler();
     let cli = Cli::try_parse().unwrap_or_else(|error| {
@@ -438,6 +442,8 @@ fn main() -> Result<()> {
                 mods::start_ultrawide(exe.parent());
                 mods::load_mods();
             }
+            let stream_budget = stream_budget.or(preset.stream_budget);
+            let card_budget = card_budget.or(preset.card_budget);
             run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
         }
         Command::Config => show_config(),

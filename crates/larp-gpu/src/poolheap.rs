@@ -460,7 +460,8 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<Where> {
         if s.refused.contains(&(range.0, range.1, placement)) {
             return None;
         }
-        let result = lay_out(&s.members, range, placement);
+        // A pool still laid out is in the kept heap: a second one gets its own.
+        let result = lay_out(&s.members, range, placement, s.layouts.is_empty());
         if crate::regions::pool_at(address) != Some((placement, range)) {
             retired.extend(result);
             return None;
@@ -762,9 +763,11 @@ fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
 
 /// The layout of reservation `range`, the pool's `placement`th, for
 /// `members` (module comment).
-fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: u64) -> Result<Layout, Why> {
+fn lay_out(
+    members: &BTreeMap<usize, Member>, range: (usize, usize), placement: u64, again: bool,
+) -> Result<Layout, Why> {
     let policy = AliasPolicy::current();
-    match try_layout(members, range, placement, policy) {
+    match try_layout(members, range, placement, policy, again) {
         Err(Why::NoHeap) if policy.automatic
             && members.range(range.0..range.1)
                 .any(|(_, m)| m.fits(placement, range.1) && policy.own.contains(&m.desc.Format.0)) =>
@@ -773,7 +776,7 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
             // a committed allocation for *every* member on an 8 GiB card.
             tracing::warn!("alias pool: retrying without automatic R11G11B10 isolation");
             let fallback = AliasPolicy { own: Vec::new(), automatic: false, ..policy.clone() };
-            try_layout(members, range, placement, &fallback)
+            try_layout(members, range, placement, &fallback, again)
         }
         result => result,
     }
@@ -784,6 +787,7 @@ fn try_layout(
     range: (usize, usize),
     placement: u64,
     policy: &AliasPolicy,
+    again: bool,
 ) -> Result<Layout, Why> {
     let host = crate::host::host().ok_or(Why::NoHeap)?;
     let pages = crate::regions::pool_pages(range.0, range.1).ok_or(Why::Busy)?;
@@ -904,7 +908,9 @@ fn try_layout(
                 continue;
             }
             let (a, b) = (&ones[i], &ones[j]);
-            let conflict = if tiled {
+            // Without the overlap limit (Larp-Vannum's preset, as LarpCity packs), nothing else
+            // keeps HDR textures of two formats from overlapping in part: the tiles' rule does.
+            let conflict = if tiled || !limit_overlap {
                 incompatible_tiled_2d_pair((&a.desc, a.bytes), (&b.desc, b.bytes), || common_bytes(a, b))
             } else {
                 is_shoreline_float_pair(&a.desc, &b.desc)
@@ -1058,8 +1064,21 @@ fn try_layout(
     } else {
         [D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS]
     };
+    let heap_size = |there: &[(u64, u64, usize)]| {
+        heap_dimensions(there.iter().map(|&(_, end, i)| {
+            // The tiled layout has a sentinel for the highest mapped tile.
+            (end, ones.get(i).map_or(PAGE as u64, |o| o.alignment))
+        }))
+    };
     let protected_bytes = policy.protected_bytes(ones.iter().map(|o| (o.desc.Format.0, o.size)));
-    if protected_bytes != 0 && policy.automatic {
+    // The heap of the layout before, if this one fits in it (see [`Kept`]): no new memory.
+    let again = (again && placed.len() == 1 && keeps_heap())
+        .then(|| {
+            let (size, alignment) = heap_size(&placed[0]);
+            KEPT.lock().unwrap_or_else(|e| e.into_inner()).fitting(size, alignment)
+        })
+        .flatten();
+    if protected_bytes != 0 && policy.automatic && again.is_none() {
         let memory = crate::cardmem::fresh_figures();
         if !policy.fits(memory, protected_bytes) {
             tracing::info!(protected_bytes, ?memory, "alias pool: isolated layout cannot confirm streaming headroom");
@@ -1069,12 +1088,21 @@ fn try_layout(
     let mut heaps: Vec<ID3D12Heap> = Vec::new();
     let mut held = 0u64;
     for (n, there) in placed.iter().enumerate() {
-        let (size, alignment) = heap_dimensions(there.iter().map(|&(_, end, i)| {
-            // The tiled layout has a sentinel for the highest mapped tile.
-            (end, ones.get(i).map_or(PAGE as u64, |o| o.alignment))
-        }));
+        let (size, alignment) = heap_size(there);
+        if let Some((heap, bytes)) = &again {
+            tracing::info!(bytes, size, "alias pool: laid out again in the heap there is");
+            held += bytes;
+            heaps.push(heap.clone());
+            continue;
+        }
+        let one = placed.len() == 1 && keeps_heap();
+        if one {
+            // Too small: let go before its successor is made, so the two are not held at once
+            // any longer than the old resources live.
+            KEPT.lock().unwrap_or_else(|e| e.into_inner()).0 = None;
+        }
         let desc = D3D12_HEAP_DESC {
-            SizeInBytes: size,
+            SizeInBytes: if one { kept_size(size) } else { size },
             Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
             Alignment: alignment,
             Flags: flags[n],
@@ -1107,6 +1135,9 @@ fn try_layout(
             let priorities = [D3D12_RESIDENCY_PRIORITY_HIGH];
             // SAFETY: single valid heap pageable and matching priority pointer.
             let _ = unsafe { dev1.SetResidencyPriority(1, objects.as_ptr(), priorities.as_ptr()) };
+        }
+        if one {
+            KEPT.lock().unwrap_or_else(|e| e.into_inner()).0 = Some((heap.clone(), desc.SizeInBytes, desc.Alignment));
         }
         held += desc.SizeInBytes;
         heaps.push(heap);
@@ -1501,6 +1532,63 @@ pub(crate) fn report() {
 /// Even an explicit opt-in needs a mixed heap and Tier 2 tiled resources.
 fn alias_tiled(allowed: bool, one_heap: bool, tier: i32) -> bool {
     allowed && one_heap && tier >= D3D12_TILED_RESOURCES_TIER_2.0
+}
+
+/// Larp-Vannum: the pool's one heap, kept for the layout after a frame reset
+/// (`LARP_ALIAS_KEEP_HEAP`, `0` is off).
+///
+/// The title's reset (a change of the render size or of a quality setting) frees the pool and
+/// makes it again. The old heap goes only with the last resource in it, behind the lists still
+/// running, so for a moment there were two: on an RX 6650 XT, 1.4 GB more than the card had
+/// room for. Windows put the new one in the PC's memory, where it stayed: every pass that
+/// draws into it took 10 to 40 times as long, 100 ms a frame in place of 40, until the game
+/// was closed. In the same heap nothing new is asked for.
+///
+/// The title has waited for the card before it frees the pool, and a new resource in the heap
+/// begins from the undefined layout as one that shares memory does, so it may lie over an old
+/// one that is only still to be let go.
+#[derive(Default)]
+struct Kept(Option<(ID3D12Heap, u64, u64)>);
+// SAFETY: D3D12 objects are free-threaded.
+unsafe impl Send for Kept {}
+
+static KEPT: Mutex<Kept> = Mutex::new(Kept(None));
+
+impl Kept {
+    /// The heap and its bytes, if `size` on `alignment` fits in it.
+    fn fitting(&self, size: u64, alignment: u64) -> Option<(ID3D12Heap, u64)> {
+        let (heap, bytes, on) = self.0.as_ref()?;
+        fits_kept(*bytes, *on, size, alignment).then(|| (heap.clone(), *bytes))
+    }
+}
+
+fn fits_kept(bytes: u64, on: u64, size: u64, alignment: u64) -> bool {
+    size <= bytes && alignment <= on
+}
+
+/// A heap for `size` bytes with room for a layout that comes out a little larger (the same
+/// settings again came to 16 MB more here).
+fn kept_size(size: u64) -> u64 {
+    const STEP: u64 = 32 << 20;
+    (size + (24 << 20)).next_multiple_of(STEP)
+}
+
+fn keeps_heap() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::enabled_by_default("LARP_ALIAS_KEEP_HEAP"))
+}
+
+#[test]
+fn a_kept_heap_takes_the_same_layout_again_and_one_a_little_larger() {
+    const MB: u64 = 1 << 20;
+    for size in [380 * MB, 389 * MB, 1345 * MB] {
+        let bytes = kept_size(size);
+        assert!(bytes - size >= 24 * MB && bytes - size < 56 * MB, "{size}");
+        assert!(bytes.is_multiple_of(4 * MB), "whole for every alignment a heap has");
+        assert!(fits_kept(bytes, 4 * MB, size + 16 * MB, PAGE as u64));
+        assert!(!fits_kept(bytes, 4 * MB, size + 56 * MB, PAGE as u64));
+        assert!(!fits_kept(bytes, PAGE as u64, size, 4 * MB));
+    }
 }
 
 /// Whether the alias pool's heaps are kept at `D3D12_RESIDENCY_PRIORITY_HIGH`

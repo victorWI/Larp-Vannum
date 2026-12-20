@@ -1,7 +1,6 @@
 import { segmentedTitleControls, titleSwitchOff } from './controls'
 import { flashSaved, setNotice, updateSyncPill } from './feedback'
 import { t } from './i18n'
-import { settingCopy } from './pages/settings/copy'
 import { el, formatChoiceLabel, frameGenerationOptions, isLaunchModified, settingValue } from './render'
 import { vendor } from './runtimePlan'
 import { state } from './state'
@@ -42,7 +41,6 @@ function saveConfig(flashLabel?: string, edit?: ConfigEdit, retryEdit?: () => Pr
     'gameLanguage',
     'disableNativeMods',
     'autoMinimize',
-    'autoRuntimes',
     'gpuCrashDiagnostics',
   ])
   if (state.config.activeProfile === 'Default' && Object.keys(state.boot.defaultLaunch)
@@ -84,7 +82,6 @@ function saveConfig(flashLabel?: string, edit?: ConfigEdit, retryEdit?: () => Pr
   })
   state.configQueue = write
     .then(() => {
-      if (edit?.key !== 'larpExe') state.runtimeAuto?.changed()
       if (flashLabel) flashSaved(t('Saved · {0}', t(flashLabel)))
     })
     .catch(error => {
@@ -109,7 +106,7 @@ function flushSettingWrites(flashLabel?: string): Promise<void> {
   state.pendingSettingWrites = {}
 
   if (!state.config.paths.dataDir) {
-    reportSaveFailure(t('Set the data folder in Settings → Launcher → Folders to save settings.ini.'))
+    reportSaveFailure(t('Set the data folder in Settings → Folders to save settings.ini.'))
     return Promise.resolve()
   }
 
@@ -130,7 +127,6 @@ function flushSettingWrites(flashLabel?: string): Promise<void> {
     .then(result => {
       if (request !== state.settingsRequest) return
       state.values = result
-      state.runtimeAuto?.changed()
       if (flashLabel) flashSaved(t('Saved · {0}', t(flashLabel)))
     })
     .catch(error => {
@@ -168,7 +164,7 @@ function saveTitleSetting(key: string, nextValue: string, label?: string, deboun
     }
   }
 
-  const readable = label ?? settingCopy[key]?.label ?? state.definitions.get(key)?.label ?? key
+  const readable = label ?? state.definitions.get(key)?.label ?? key
   // A default write can mean Off, Borderless or Full depending on the control.
   const option = segmentedTitleControls[key]?.find(opt => opt.matches?.includes(nextValue) ?? opt.value === nextValue)
   const valLabel = option ? t(option.label)
@@ -197,22 +193,14 @@ async function refreshSettings(report = false): Promise<void> {
   if (state.savingCount > 0 || Object.keys(state.pendingSettingWrites).length > 0 || !state.config.paths.dataDir) return
   const request = ++state.settingsRequest
   try {
-    const args = { dataDir: state.config.paths.dataDir }
-    const [snapshot, observed] = await Promise.all([
-      invoke<Values>('load_settings', args),
-      state.process?.active && state.process.kind === 'play' ? state.vramObserved
-        : invoke<import('./budget').VramObserved | null>('load_vram_observed', args).catch(() => null),
-    ])
+    const snapshot = await invoke<Values>('load_settings', { dataDir: state.config.paths.dataDir })
     if (request !== state.settingsRequest) return
     const changed = !state.settingsLoaded || JSON.stringify(snapshot) !== JSON.stringify(state.values)
-      || JSON.stringify(observed ?? undefined) !== JSON.stringify(state.vramObserved)
-    state.vramObserved = observed ?? undefined
     state.settingsLoaded = true
     state.values = snapshot
     if (changed) {
-      state.runtimeAuto?.changed()
       if (state.tab === 'Play') views.updateQuickGraphics()
-      else if (state.tab === 'Settings' && (state.search || state.changedOnly || state.settingsTab !== 'launcher')) views.refreshSettingsViewPreservingFocus()
+      else if (state.tab === 'Settings' && (state.search || state.changedOnly || state.settingsTab !== 'folders')) views.refreshSettingsViewPreservingFocus()
     }
     if (report) setNotice(t('Reloaded settings.ini from disk.'))
   } catch (error) {
@@ -222,7 +210,6 @@ async function refreshSettings(report = false): Promise<void> {
 
 export {
   flushSettingWrites,
-  forkDefaultProfile,
   refreshSettings,
   reportSaveFailure,
   saveConfig,

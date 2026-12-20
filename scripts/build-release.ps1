@@ -368,8 +368,9 @@ if ($SkipBuild) {
         RUSTFLAGS = $flags -join ' '
         CARGO_ENCODED_RUSTFLAGS = $null
         CARGO_TARGET_DIR = $TargetDir
-        CARGO_PROFILE_RELEASE_LTO = 'fat'
-        CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
+        # Larp-Vannum: test builds link with thin LTO, minutes instead of an hour on GitHub.
+        CARGO_PROFILE_RELEASE_LTO = $(if ($env:VANNUM_FAST) { 'thin' } else { 'fat' })
+        CARGO_PROFILE_RELEASE_CODEGEN_UNITS = $(if ($env:VANNUM_FAST) { '16' } else { '1' })
         VODKA_BUILD_ID = $buildId
     }
     # Cargo splits RUSTFLAGS on whitespace, even inside quotes.

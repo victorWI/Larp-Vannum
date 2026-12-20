@@ -34,7 +34,6 @@ pub(super) struct Preparation {
     pub(super) rejected_pipeline: bool,
     pub(super) unsupported_mesh: bool,
     pub(super) cache_error: bool,
-    pub(super) console_rejected: bool,
 }
 
 impl Preparation {

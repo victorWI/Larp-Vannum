@@ -125,6 +125,7 @@ mod made;
 mod meshexact;
 mod own_bits;
 mod postfx;
+pub mod recipe;
 pub use postfx::{Strips, postfx_strips_for, with_postfx_strips};
 mod rect;
 mod sampler;
@@ -272,6 +273,9 @@ pub fn host_rx_9000() -> bool {
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).
 pub fn shader_opt() -> u32 {
+    if let Some(mask) = recipe::passes() {
+        return mask;
+    }
     // A tool may ask before a device is selected. Cache the parsed options,
     // then choose the effective mask for both translation and the cache key.
     static PASSES: std::sync::OnceLock<ShaderPasses> = std::sync::OnceLock::new();

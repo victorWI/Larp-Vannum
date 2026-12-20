@@ -14422,7 +14422,7 @@ impl<'a> Lower<'a> {
                     }
                     static LOCAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
                     if self.all_lanes(self.cur_ir)
-                        && *LOCAL.get_or_init(|| env_switch_on("LARP_LOCAL_LANE_READS"))
+                        && crate::emit::recipe::switch(&LOCAL, "LARP_LOCAL_LANE_READS")
                     {
                         let console = self.console_lane();
                         let alike = v.dpp.is_none() && v.sdwa.is_none()

@@ -89,9 +89,15 @@ pub(crate) fn claim_pending() -> Option<Sender<PhotoFrame>> {
 /// Wait up to two seconds for a presented frame, then encode it at full
 /// resolution as an SDR PNG. Returns the request number and file bytes.
 pub fn capture_png() -> Result<(u64, Vec<u8>)> {
+    capture_png_scaled(1)
+}
+
+/// [`capture_png`] with every `step`-th pixel of every `step`-th row. Not on the title's
+/// frame thread: it waits for a present.
+pub fn capture_png_scaled(step: usize) -> Result<(u64, Vec<u8>)> {
     let (id, receive) = PHOTOS.request()?;
     let photo = PHOTOS.wait(id, receive, PRESENT_TIMEOUT)?;
-    Ok((id, photo.rows()?.encode()?))
+    Ok((id, photo.rows(step.max(1))?.encode()?))
 }
 
 fn pixel_size(format: DXGI_FORMAT) -> Result<usize> {
@@ -107,7 +113,7 @@ fn pixel_size(format: DXGI_FORMAT) -> Result<usize> {
 }
 
 impl PhotoFrame {
-    fn rows(&self) -> Result<super::PngRows> {
+    fn rows(&self, step: usize) -> Result<super::PngRows> {
         let format = self.footprint.Footprint.Format;
         let pixel_size = pixel_size(format)?;
         let pq = self.hdr_paper_white.map(pq_table);
@@ -116,7 +122,7 @@ impl PhotoFrame {
             &self.footprint,
             pixel_size,
             |width, height, pitch, rows| {
-                super::png_rows(width, height, pitch, rows, 1, pixel_size, |p| {
+                super::png_rows(width, height, pitch, rows, step, pixel_size, |p| {
                     photo_pixel(format, p, pq.as_ref())
                 })
             },
@@ -333,11 +339,11 @@ mod tests {
             let photo = frame();
             scope.spawn(move || assert!(sender.send(photo).is_ok()));
             let mut received = requests.wait(id, next, PRESENT_TIMEOUT).unwrap();
-            assert_eq!(received.rows().unwrap().raw, [0, 1, 2, 3, 0, 4, 5, 6]);
+            assert_eq!(received.rows(1).unwrap().raw, [0, 1, 2, 3, 0, 4, 5, 6]);
             received.footprint.Offset = 1024;
-            assert!(received.rows().is_err());
+            assert!(received.rows(1).is_err());
             received.footprint.Offset = u64::MAX;
-            assert!(received.rows().is_err());
+            assert!(received.rows(1).is_err());
         });
     }
 

@@ -56,7 +56,8 @@ struct ConeStats {
 
 pub(crate) fn lighting_gates_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
+    // (Asked first: the run's answer is never made inside a plain translation.)
+    !crate::emit::recipe::plain() && *ON.get_or_init(|| {
         // Explicit `LARP_LIGHTING_GATES=0`/`off`/`false` disables all gating.
         // Default on when `LARP_LIGHTING_GATES` is unset or `1`/`on`, or when
         // `LARP_WAVE_FAST_SKIP` is enabled.
@@ -72,12 +73,12 @@ pub(crate) fn lighting_gates_enabled() -> bool {
 
 pub(crate) fn wave_fast_skip_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::emit::lower::env_switch_on("LARP_WAVE_FAST_SKIP"))
+    crate::emit::recipe::switch(&ON, "LARP_WAVE_FAST_SKIP")
 }
 
 pub(crate) fn loop_lighting_gates_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::emit::lower::env_switch_on("LARP_LOOP_LIGHTING_GATES"))
+    crate::emit::recipe::switch(&ON, "LARP_LOOP_LIGHTING_GATES")
 }
 
 pub(crate) fn pixel_wave_skip_enabled() -> bool {

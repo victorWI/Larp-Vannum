@@ -4359,6 +4359,7 @@ mod tests {
                 warning: None,
             });
         }
+        assert_eq!(["0", "999", "1,000", "1,234,567"], [0, 999, 1_000, 1_234_567].map(thousands));
     }
 
     #[test]

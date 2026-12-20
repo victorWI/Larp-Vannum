@@ -117,7 +117,7 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
             )
         } else {
             format!(
-                "Found {n} unrecognized extra file(s) in shader-replace. Clean them so only VODKA's shipped shaders remain."
+                "Found {n} unrecognized extra file(s) in shader-replace. Clean them so only Vannum's shipped shaders remain."
             )
         };
         let status = if audit.has_victory_marker || audit.foreign_dxil > 0 {
@@ -137,9 +137,9 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
             title,
             Status::Bad,
             if crate::platform::WRAPPED {
-                "The shader-replace folder has no VODKA shader files. Restore shader-replace from the matching Linux archive."
+                "The shader-replace folder has no Vannum shader files. Restore shader-replace from the matching Linux archive."
             } else {
-                "The shader-replace folder has no VODKA shader files. Extract shader-replace again from the complete release archive."
+                "The shader-replace folder has no Vannum shader files. Extract shader-replace again from the complete release archive."
             },
         );
     }
@@ -149,15 +149,12 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
     {
         let missing = audit.missing.len();
         let names = audit.missing.into_iter().collect::<Vec<_>>().join(", ");
-        // @HombaGay420 (#3806): identify the pack scanned for the selected runtime.
         return Check::new(
             "shaders",
             title,
             Status::Warn,
             format!(
-                "Incomplete bundled shader pack ({missing} missing) in {}. This is the shader-replace folder next to the selected vodka.exe: \
-                 restore it from the matching VODKA release, or select the vodka.exe of the new release in Settings → Launcher → Folders → VODKA core. Missing files: {names}",
-                dir.display()
+                "Incomplete bundled shader pack ({missing} missing). Restore shader-replace from the matching Vannum release. Missing files: {names}"
             ),
         );
     }
@@ -166,7 +163,7 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
         title,
         Status::Ok,
         format!(
-            "Clean ({} VODKA shader files, no foreign shader packs).",
+            "Clean ({} Vannum shader files, no foreign shader packs).",
             audit.vodka_files
         ),
     )
@@ -219,8 +216,6 @@ mod tests {
             assert_eq!(check.status, Status::Warn);
             assert!(check.detail.contains("1 missing") && check.fix.is_none());
             assert!(check.detail.contains(name.as_str()));
-            // #3799: name the scanned folder, which follows the selected vodka.exe.
-            assert!(check.detail.contains(&dir.display().to_string()), "{}", check.detail);
             fs::write(dir.join(name), b"fixture").unwrap();
         }
     }
@@ -340,7 +335,7 @@ mod tests {
         assert!(msg.contains("Removed 2"), "{msg}");
         assert!(
             dir.join(shipped).is_file(),
-            "VODKA's shipped file must remain"
+            "Vannum's shipped file must remain"
         );
         assert!(!dir.join(".shader-pack-version").exists());
         assert!(!dir.join("a53a7977fe762268.compute.dxil").exists());

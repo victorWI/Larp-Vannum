@@ -1,0 +1,168 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Slower build with full optimisation, for a version to keep
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@11.21.0
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-${{ hashFiles('Cargo.lock', 'launcher/src-tauri/Cargo.lock') }}
+      - name: Installer tool
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+      - name: Build and pack
+        env:
+          VANNUM_FAST: ${{ inputs.full && '' || '1' }}
+        run: .\scripts\package-vannum.ps1
+      - name: Check the package
+        run: |
+          $root = (Get-ChildItem dist -Directory -Filter 'Larp-Vannum-*').FullName
+          $need = 'vodka.exe', 'victory.exe', 'vannum-launcher.exe', 'vannum.ini', 'vannum-settings.ini',
+            'START-HERE.txt', 'MEASURE-ON.cmd', 'MEASURE-OFF.cmd', 'MEASURE-LARPCITY.cmd', 'COLLECT-LOGS.cmd', 'collect-logs.ps1', 'shader-names.tsv', 'shader-pack.sha256', 'vodka-portable.txt', 'LICENSE', 'data', 'cache', 'shader-replace', 'scripts'
+          $missing = $need | Where-Object { -not (Test-Path (Join-Path $root $_)) }
+          if ($missing) { throw "Missing from the package: $($missing -join ', ')" }
+          if ((Get-FileHash "$root\vodka.exe").Hash -ne (Get-FileHash "$root\victory.exe").Hash) { throw 'victory.exe differs' }
+          # Unpacked outside the source, where it refuses to keep saves, and started from an unrelated folder.
+          $installed = Join-Path $env:RUNNER_TEMP 'installed'
+          Copy-Item -LiteralPath $root -Destination $installed -Recurse
+          $root = $installed
+          Push-Location $env:RUNNER_TEMP
+          $out = & "$root\victory.exe" config 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Pop-Location
+          Write-Host $out
+          if ($code -ne 0) { throw "victory.exe config ended with $code" }
+          foreach ($folder in 'data', 'cache') {
+            if (-not $out.Contains((Join-Path $root $folder))) { throw "The $folder folder beside the program is not used" }
+          }
+          if (-not $out.Contains('card_budget=7200')) { throw 'vannum.ini was not read' }
+          $pack = (Get-Content "$root\shader-pack.sha256").Trim()
+          Write-Host "Shader pack: $pack"
+          if ($pack -notmatch '^[0-9a-f]{64}$') { throw 'No digest of the shader files' }
+          Get-ChildItem $root | Format-Table Name, Length
+          Write-Host "Shaders: $((Get-ChildItem "$root\shader-replace" -File).Count)"
+      - name: Check the installer
+        run: |
+          $setup = (Resolve-Path dist\Vannum-Setup.exe).Path
+          $to = Join-Path $env:RUNNER_TEMP 'Vannum test'
+          function Install {
+            $p = Start-Process -FilePath $setup -ArgumentList '/S', "/D=$to" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "The installer ended with $($p.ExitCode)" }
+          }
+          Install
+          $packed = (Get-ChildItem dist -Directory -Filter 'Larp-Vannum-*').FullName
+          $a = Get-ChildItem $packed -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($packed.Length) }
+          foreach ($file in $a) { if (-not (Test-Path -LiteralPath "$to$file")) { throw "Not installed: $file" } }
+          $out = & "$to\victory.exe" config 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or -not $out.Contains((Join-Path $to 'data'))) { throw "The installed program failed: $out" }
+          foreach ($link in "$([Environment]::GetFolderPath('Desktop'))\Vannum.lnk", "$([Environment]::GetFolderPath('Programs'))\Vannum\Vannum.lnk") {
+            if (-not (Test-Path -LiteralPath $link)) { throw "No shortcut: $link" }
+          }
+          # An update keeps saves, replaces our shader files and sets a changed vannum.ini aside.
+          Set-Content "$to\data\save-test.txt" 'mine'
+          Set-Content "$to\shader-replace\old-test.hlsl" 'old'
+          Add-Content "$to\vannum.ini" '; my change'
+          Install
+          if ((Get-Content "$to\data\save-test.txt") -ne 'mine') { throw 'The update lost a save' }
+          if (Test-Path "$to\shader-replace\old-test.hlsl") { throw 'The update kept an old shader file' }
+          if (-not (Select-String -Path "$to\vannum-previous.ini" -Pattern 'my change' -Quiet)) { throw 'vannum.ini was not set aside' }
+          # The log collector, with Windows PowerShell as on the PC.
+          New-Item -ItemType Directory "$to\logs" -Force | Out-Null
+          Set-Content "$to\logs\vannum-game.log" 'opened C:\Users\somebody\AppData\x'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$to\collect-logs.ps1"
+          $zip = Join-Path ([Environment]::GetFolderPath('Desktop')) 'vannum-logs.zip'
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP\logs-test"
+          Get-Content "$env:RUNNER_TEMP\logs-test\pc.txt"
+          $line = Get-Content "$env:RUNNER_TEMP\logs-test\vannum-game.log"
+          if ($line -ne 'opened C:\Users\you\AppData\x') { throw "The user name stayed in the log: $line" }
+          # The downloads a first start needs still exist and match.
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$to\scripts\get-runtimes.ps1" -Components D3D12,FSR,SDL3
+          foreach ($file in 'D3D12\D3D12Core.dll', 'fsr\amd_fidelityfx_upscaler_dx12.dll', 'SDL3.dll') {
+            if (-not (Test-Path "$to\$file")) { throw "Not downloaded: $file" }
+          }
+          # Removing it keeps the saves.
+          Start-Process -FilePath "$to\Uninstall.exe" -ArgumentList '/S', "_?=$to" -Wait
+          $left = Get-ChildItem $to -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($to.Length + 1) }
+          Write-Host "Left after removing: $($left -join ', ')"
+          if ($left -notcontains 'data\save-test.txt') { throw 'Removing it deleted a save' }
+          if ($left | Where-Object { $_ -notmatch '^(data\\|Uninstall\.exe$)' }) { throw 'Files were left behind' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            dist/Vannum-Setup.exe
+            dist/larp-vannum-win64.zip
+            dist/larp-vannum-SHA256.txt
+            VANNUM_VERSION
+            VANNUM_CHANNEL
+            package/RELEASE-NOTES.md
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: larp-vannum-win64
+          path: dist/Larp-Vannum-*/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
+  # A new VANNUM_VERSION makes a new release. The README's download link points to the newest that is not a beta.
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          version=$(tr -d '[:space:]' < VANNUM_VERSION)
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version is already released"
+            exit 0
+          fi
+          # A beta is not what the README's link downloads, so the last good version stays there.
+          channel=$(tr -d '[:space:]' < VANNUM_CHANNEL)
+          beta=""
+          if [ "$channel" = beta ]; then beta="--prerelease"; fi
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Vannum $version${channel:+ $channel}" $beta \
+            --notes-file package/RELEASE-NOTES.md \
+            dist/Vannum-Setup.exe dist/larp-vannum-win64.zip dist/larp-vannum-SHA256.txt

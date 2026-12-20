@@ -73,6 +73,11 @@ pub(crate) fn direct_wanted() -> bool {
     direct::wanted()
 }
 
+/// Whether the fed heap lies in card memory the CPU maps and is written there.
+pub(crate) fn direct_in_use() -> bool {
+    direct::in_use()
+}
+
 /// Whether the fed heap may be made in card memory the CPU maps
 /// ([`direct::mapped_heap_allowed`]).
 pub(crate) fn mapped_heap_allowed(upload_heaps: bool) -> bool {
@@ -1220,6 +1225,9 @@ impl Feed {
             let at = (from - start) as u64;
             self.pending_min_at = self.pending_min_at.min(at);
             self.pending_max_end = self.pending_max_end.max(at + byte_len as u64);
+            if self.direct != 0 {
+                direct::queued(from - start, to - start);
+            }
             self.pending_small.push(SmallWrite {
                 at,
                 scratch_off: scratch_off as u32,
@@ -1294,12 +1302,15 @@ impl Feed {
         made: &mut Option<Made>,
         later: &mut InPlace,
     ) -> Result<bool, Want> {
-        if self.direct == 0 {
+        if self.direct == 0 || !crate::abtest::heap_direct() {
             return Ok(false);
         }
         // Buffered small writes hold older bytes: queue them first (marked
-        // pending, so `may` below holds the stripe if they overlap).
-        self.flush_pending(made)?;
+        // pending, so `may` below holds the stripe if they overlap). Finer,
+        // their marks say so already ([`Feed::queue`]), and they stay together.
+        if !crate::abtest::finer_direct() {
+            self.flush_pending(made)?;
+        }
         if !direct::may(from - start, to - start) {
             return Ok(false);
         }

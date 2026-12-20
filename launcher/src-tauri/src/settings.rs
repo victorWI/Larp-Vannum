@@ -108,27 +108,21 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
 pub(crate) fn persist_staged(
     file: tempfile::NamedTempFile,
     path: &Path,
-    mut check: impl FnMut() -> Result<()>,
+    check: impl FnMut() -> Result<()>,
 ) -> Result<()> {
-    retry_persist(
-        file,
-        path,
-        |_| check(),
-        |file| file.persist(path),
-        std::thread::sleep,
-    )
+    retry_persist(file, path, check, |file| file.persist(path), std::thread::sleep)
 }
 
 fn retry_persist(
     mut file: tempfile::NamedTempFile,
     path: &Path,
-    mut check: impl FnMut(&mut tempfile::NamedTempFile) -> Result<()>,
+    mut check: impl FnMut() -> Result<()>,
     mut persist: impl FnMut(tempfile::NamedTempFile) -> Result<fs::File, tempfile::PersistError>,
     mut sleep: impl FnMut(std::time::Duration),
 ) -> Result<()> {
     let mut retries = 20;
     loop {
-        check(&mut file)?;
+        check()?;
         match persist(file) {
             Ok(_) => return Ok(()),
             Err(e) if e.error.kind() == std::io::ErrorKind::PermissionDenied && retries > 0 => {
@@ -158,70 +152,17 @@ pub fn path(data_dir: &Path) -> std::path::PathBuf {
 }
 
 pub fn load(data_dir: &Path) -> Result<Values> {
-    Ok(parse(&read_optional(&path(data_dir))?))
+    Ok(parse(&read_or_first_run(&path(data_dir))?))
 }
 
-pub(crate) use crate::budget::vram::VramObserved;
-
-pub(crate) fn load_vram_observed(data_dir: &Path) -> Option<VramObserved> {
-    use std::io::Read;
-    const LIMIT: u64 = 64 * 1024;
-    let file = path(data_dir).with_file_name("vram-observed.json");
-    let meta = fs::symlink_metadata(&file).ok()?;
-    if !meta.is_file() || meta.len() > LIMIT {
-        return None;
+/// The settings file, or before there is one Larp-Vannum's first-run choices
+/// (`vannum-settings.ini` beside the launcher), so both launchers start alike.
+fn read_or_first_run(path: &Path) -> Result<String> {
+    if path.exists() {
+        return read_optional(path);
     }
-    let file = fs::File::open(file).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > LIMIT {
-        return None;
-    }
-    let o: VramObserved =
-        serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()?;
-    (o.schema == 1
-        && o.windows >= 3
-        && o.median_budget_mb > 0
-        && o.median_used_mb <= o.peak_used_mb
-        && o.total_samples >= o.windows
-        && o.over_target_samples <= o.total_samples
-        && !o.gpu.trim().is_empty()
-        && !o.driver_version.trim().is_empty())
-    .then_some(o)
-}
-
-#[test]
-fn last_run_requires_a_bounded_valid_session() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = path(dir.path()).with_file_name("vram-observed.json");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let mut record = serde_json::to_value(crate::budget::vram::Settings::default()).unwrap();
-    record.as_object_mut().unwrap().extend(
-        serde_json::json!({
-            "schema": 1, "windows": 3, "gpu": "RTX 3070", "driverVersion": "1.2.3.4",
-            "peakUsedMb": 6700, "medianUsedMb": 6400, "medianBudgetMb": 6900,
-            "maxPressureLevel": 1, "overTargetSamples": 0, "totalSamples": 900
-        })
-        .as_object()
-        .unwrap()
-        .clone(),
-    );
-    fs::write(&file, format!("\u{feff}{record}")).unwrap();
-    assert_eq!(
-        load_vram_observed(dir.path()).unwrap().median_budget_mb,
-        6900
-    );
-    for bad in [
-        format!("{record}{}", " ".repeat(65536)),
-        "{".into(),
-        record.to_string().replace("\"windows\":3", "\"windows\":2"),
-    ] {
-        fs::write(&file, bad).unwrap();
-        assert!(load_vram_observed(dir.path()).is_none());
-    }
+    let choices = std::env::current_exe().ok().map(|exe| exe.with_file_name("vannum-settings.ini"));
+    choices.map_or_else(|| Ok(String::new()), |file| read_optional(&file))
 }
 
 fn comment_only(line: &str) -> Option<String> {
@@ -231,10 +172,6 @@ fn comment_only(line: &str) -> Option<String> {
     Some(format!("{leading}{}", &value[i..]))
 }
 
-pub(crate) fn valid_choice(def: &title::Setting, value: &str) -> bool {
-    value == DEFAULT || def.choices.iter().any(|choice| choice.text == value)
-}
-
 fn rewrite(text: &str, changes: &Values) -> Result<String> {
     let defs: HashMap<_, _> = launcher_settings().map(|def| (def.key, def)).collect();
     for (key, value) in changes {
@@ -242,11 +179,16 @@ fn rewrite(text: &str, changes: &Values) -> Result<String> {
             .get(key.as_str())
             .with_context(|| format!("Unknown setting {key}"))?;
         ensure!(!def.at_launch(), "{key} is a launch setting");
-        ensure!(valid_choice(def, value), "Invalid value for {}", def.label);
+        ensure!(
+            value == DEFAULT || def.choices.iter().any(|choice| choice.text == value),
+            "Invalid value for {}",
+            def.label
+        );
     }
 
-    let source = text.trim_start_matches('\u{feff}');
-    let bom = &text[..text.len() - source.len()];
+    let (bom, source) = text
+        .strip_prefix('\u{feff}')
+        .map_or(("", text), |source| ("\u{feff}", source));
     let newline = if source.contains("\r\n") || source.is_empty() {
         "\r\n"
     } else {
@@ -364,37 +306,10 @@ pub(crate) fn apply_profile(text: &str, values: &Values) -> Result<String> {
 
 pub fn save(data_dir: &Path, changes: &Values) -> Result<Values> {
     let path = path(data_dir);
-    save_with(&path, changes, |file| file.persist(&path))
-}
-
-fn save_with(
-    path: &Path,
-    changes: &Values,
-    persist: impl FnMut(tempfile::NamedTempFile) -> Result<fs::File, tempfile::PersistError>,
-) -> Result<Values> {
-    let mut before = read_optional(path)?;
-    let mut after = rewrite(&before, changes)?;
-    if before != after || !path.try_exists()? {
-        let mut merges = 0;
-        retry_persist(
-            stage_write(path, after.as_bytes())?,
-            path,
-            |staged| loop {
-                // F10 writes outside the launcher's lock. Recheck after each
-                // sync and sharing violation, including a sync after a merge.
-                let latest = read_optional(path)?;
-                if latest == before {
-                    return Ok(());
-                }
-                ensure!(merges < 4, "Settings keep changing. Please retry the save.");
-                merges += 1;
-                before = latest;
-                after = rewrite(&before, changes)?;
-                *staged = stage_write(path, after.as_bytes())?;
-            },
-            persist,
-            std::thread::sleep,
-        )?;
+    let before = read_or_first_run(&path)?;
+    let after = rewrite(&before, changes)?;
+    if before != after || !path.exists() {
+        atomic_write(&path, after.as_bytes())?;
     }
     Ok(parse(&after))
 }
@@ -402,18 +317,6 @@ fn save_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_and_rewrites_bom_prefixed_first_ini_key() {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path();
-        let original = "\u{feff}\u{feff}frame_rate = 30\n";
-        atomic_write(&path(dir), original.as_bytes()).unwrap();
-        assert_eq!(load(dir).unwrap()["frame_rate"], "30");
-        let values = save(dir, &Values::from([("frame_rate".into(), "40".into())])).unwrap();
-        assert_eq!(values["frame_rate"], "40");
-        assert_eq!(fs::read_to_string(path(dir)).unwrap(), original.replace("30", "40"));
-    }
 
     #[test]
     fn persist_retries_only_permission_denied_and_keeps_the_staged_file() {
@@ -429,7 +332,7 @@ mod tests {
             let result = retry_persist(
                 stage_write(&path, b"saved").unwrap(),
                 &path,
-                |_| {
+                || {
                     checks += 1;
                     Ok(())
                 },
@@ -464,7 +367,7 @@ mod tests {
         let result = retry_persist(
             stage_write(&path, b"staged").unwrap(),
             &path,
-            |_| {
+            || {
                 ensure!(fs::read(&path)? == b"original", "bindings-changed");
                 Ok(())
             },
@@ -473,35 +376,6 @@ mod tests {
         );
         assert_eq!(result.unwrap_err().to_string(), "bindings-changed");
         assert_eq!(fs::read(&path).unwrap(), b"edited");
-    }
-
-    #[test]
-    fn save_merges_an_f10_edit_during_a_replacement_retry() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = path(dir.path());
-        atomic_write(&path, b"frame_rate = 30\nmotion_blur = on\n").unwrap();
-        let changes = Values::from([("frame_rate".into(), "40".into())]);
-        let mut attempts = 0;
-        let saved = save_with(&path, &changes, |file| {
-            attempts += 1;
-            if attempts == 1 {
-                fs::write(&path, "frame_rate = 30\nmotion_blur = off ; F10\n").unwrap();
-                return Err(tempfile::PersistError {
-                    file,
-                    error: std::io::ErrorKind::PermissionDenied.into(),
-                });
-            }
-            file.persist(&path)
-        })
-        .unwrap();
-        assert_eq!(attempts, 2);
-        assert_eq!(saved["frame_rate"], "40");
-        assert_eq!(saved["motion_blur"], "off");
-        assert_eq!(saved, load(dir.path()).unwrap());
-        assert_eq!(
-            fs::read_to_string(path).unwrap(),
-            "frame_rate = 40\nmotion_blur = off ; F10\n"
-        );
     }
 
     #[test]

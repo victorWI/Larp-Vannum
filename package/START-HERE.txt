@@ -1,0 +1,52 @@
+LARP-VANNUM
+===========
+Keep everything in this folder together. Saves and settings are in "data",
+the shader cache is in "cache". Both launchers below use the same ones.
+
+A. WITH THE VANNUM LAUNCHER
+   1. Open vannum-launcher.exe.
+   2. Choose your game folder.
+   3. Press Prepare or Play. It first downloads the files it needs (Direct3D,
+      FSR, SDL). The first start builds shaders and can take 10 to 25 minutes.
+
+B. WITH AMERICAS LAUNCHER
+   Do A once first, so the runtime files are here.
+   1. Launch page: Add Custom Runner. Name it Vannum and paste
+      https://github.com/victorWI/Larp-Vannum
+   2. Under "Already have it?", pick this folder. Do not press Build.
+      (It starts victory.exe, which is the same program as vodka.exe.)
+   3. Choose Xbox Series S and press Launch Game.
+
+KEYS
+   F9   performance panel
+   F10  settings
+   F10 > Vannum  every Vannum change as a switch, to try and compare
+   F12  reload: empties cached textures and loads them again, without
+        restarting the game. The picture is blurry for a moment and gets
+        sharp again in steps over about a minute.
+
+LOGS
+   logs\vannum-game.log is the last time you played, from either launcher.
+   The time before that is kept as vannum-game-previous.log.
+
+MEASURING WHAT EATS THE FPS
+   1. Close the game and run MEASURE-ON.cmd.
+   2. Play normally for at least 30 minutes. Then stand still for one minute
+      in each of these, in this order: a busy street by day, a quiet place
+      outdoors, a street at night with lamps, inside a building. Then drive
+      fast for two minutes. For a slow place: stand still there and press
+      F12, the light test takes about four minutes. Close the game.
+   3. Run COLLECT-LOGS.cmd. It puts vannum-logs.zip on your desktop, without
+      your Windows user name. Nothing is uploaded by itself.
+   4. Run MEASURE-OFF.cmd before normal play.
+   To compare with LarpCity: run MEASURE-LARPCITY.cmd, play the same places,
+   close the game, then COLLECT-LOGS.cmd.
+   The installer put these in the Start menu, under Vannum.
+
+UPDATING
+   Run the new Vannum-Setup.exe and keep the same folder. Saves, settings and
+   cache stay. If you changed vannum.ini, your version is vannum-previous.ini.
+   (From the zip: unpack into a new folder, then move "data" and "cache".)
+
+You need your own copy of the game. No game files are included.
+Built on VODKA by skuza and contributors, GPL-3.0-or-later. See LICENSE.

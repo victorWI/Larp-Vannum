@@ -499,11 +499,23 @@ fn lower_categories() {
     }
     // SAFETY: init is paused in the pager's open, before any hand-out;
     // the resolved counters and ten categories are live title memory.
-    let Some(categories) = (unsafe { scale_categories(t, asked) }) else { return };
+    let Some(mut categories) = (unsafe { scale_categories(t, asked) }) else { return };
+    let steady = !nvidia_wine && steady_wanted(std::env::var("LARP_STREAM_STEADY").ok().as_deref());
+    if steady {
+        for (i, c) in categories.iter_mut().enumerate() {
+            c[1] = steady_category(*c);
+            // SAFETY: as in `scale_categories`.
+            unsafe { ((t.categories + i * 8) as *mut u64).write_volatile(c[1]) };
+        }
+        // SAFETY: the title's live pool budget, with init paused before any hand-out.
+        unsafe { (t.budget as *mut u64).write_volatile(asked) };
+        STEADY.store(true, Relaxed);
+    }
     let mb = |i: usize| categories.iter().map(|c| format!("{:.1}", c[i] as f64 / 1048576.0)).collect::<Vec<_>>().join(", ");
     tracing::info!(
-        "streamed memory: the native total pool stays {} MB; category target {} MB ({}), category budgets from {} MB to {} MB",
-        own >> 20,
+        "streamed memory: {} {} MB; category target {} MB ({}), category budgets from {} MB to {} MB",
+        if steady { "the total pool is held, for the whole run (LARP_STREAM_STEADY), at" } else { "the native total pool stays" },
+        if steady { asked } else { own } >> 20,
         asked >> 20,
         source,
         mb(0),
@@ -513,6 +525,56 @@ fn lower_categories() {
 
 /// LMB v0.6.3 protects small categories and keeps this much of larger ones.
 const CATEGORY_FLOOR: u64 = 16 << 20;
+
+/// Larp-Vannum: whether the pool is held at the category target for the run.
+static STEADY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Larp-Vannum, `LARP_STREAM_ROOM` (MB, default [`STEADY_ROOM_MB`], 0: none): how far the steady
+/// pool may grow over its target while the card has room, by the elastic budget's steps, and
+/// shrink back when it has not. 0.5.8 on an RX 6650 XT: the pool held at 2459 MB was full before
+/// the world was, refused texture loads by the thousand a minute with 3.4 GB of the card free,
+/// streets and buildings came in late, and twice the map never opened: what the map and the
+/// phone load is admitted by the pool's total alone (the comment at [`lower_categories`]).
+/// Raised by hand to 3200 MB it filled the card to 142 MB under its budget.
+const STEADY_ROOM_MB: u64 = 768;
+/// The card's use the steady pool's growth stays under: its target less this.
+const STEADY_MARGIN: u64 = 512 << 20;
+
+fn steady_room() -> u64 {
+    static ROOM: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *ROOM.get_or_init(|| {
+        std::env::var("LARP_STREAM_ROOM").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(STEADY_ROOM_MB).min(4096) << 20
+    })
+}
+
+/// Whether the streamed pool is held at its lowered budget (`LARP_STREAM_STEADY`),
+/// so a refused load is the pool working as meant and no sign of pressure.
+pub(crate) fn steady() -> bool {
+    STEADY.load(Relaxed)
+}
+
+/// `LARP_STREAM_STEADY`, on unless `0`: where the category budgets are lowered
+/// for a small card, the pool's total is lowered with them and the elastic
+/// budget never raises it, as LarpCity has it (larpcity/larp, its `lower_budget`).
+///
+/// With the total left at the title's 3977 MB and raised further at each
+/// refusal, what is streamed grows for as long as the player moves, until the
+/// card is at its target. LarpCity on the RX 6650 XT this fork is for held
+/// 2459 MB for an hour of play, never passed the card's budget and lost no
+/// speed, at tens of millions of refusals a minute.
+fn steady_wanted(value: Option<&str>) -> bool {
+    value.map(str::trim) != Some("0")
+}
+
+/// Categories of 64 MiB or less keep the title's budget: lowered with the
+/// rest they starved what the map and the interface stream, and the map never
+/// finished loading, for very little memory saved. (jaxe, by vodka-rdna #233.)
+const SMALL_CATEGORY: u64 = 64 << 20;
+
+/// A category's budget under the steady pool, from its own and the scaled one.
+fn steady_category([own, scaled]: [u64; 2]) -> u64 {
+    if own <= SMALL_CATEGORY { own } else { scaled }
+}
 
 /// Lowers category targets without restricting the admission of required loads.
 /// Returns each category's old and new budget, or None for no reduction.
@@ -2102,6 +2164,21 @@ fn elastic_arm(arena: u64) {
     // SAFETY: the title's pool budget, eight bytes in its image; read
     // without its lock, for the elastic budget's bounds.
     let own = unsafe { (title().budget as *const u64).read_volatile() };
+    if steady() {
+        // Larp-Vannum: from the held pool up to [`steady_room`] over it, under the card's
+        // target less [`STEADY_MARGIN`] ([`elastic_tick`]); none: the pool stays where it was put.
+        let room = steady_room();
+        if room != 0 && own != 0 {
+            ELASTIC_BASE.store(own, Relaxed);
+            ELASTIC_MOST.store(own + room, Relaxed);
+            tracing::info!(
+                held_mb = own >> 20,
+                most_mb = (own + room) >> 20,
+                "streamed memory: the held pool grows while the card has room, by 32 MB steps, and gives it back (LARP_STREAM_ROOM)"
+            );
+        }
+        return;
+    }
     ELASTIC_BASE.store(own, Relaxed);
     ELASTIC_MOST.store(own.max(arena), Relaxed);
 }
@@ -2141,6 +2218,7 @@ fn elastic_next(
 /// use, the free space in the texture heaps and the target: the new budget
 /// if it moved.
 pub(crate) fn elastic_tick(card: u64, room: u64, target: u64, refused: u64) -> Option<u64> {
+    let target = if steady() { target.saturating_sub(STEADY_MARGIN) } else { target };
     let base = ELASTIC_BASE.load(Relaxed);
     if base == 0 || ARENA.arena().1 == 0 {
         return None;
@@ -2334,6 +2412,19 @@ mod tests {
         assert_eq!(ceiling, raised + step);
         assert_eq!(next(ceiling, used, over, step + 1), ceiling);
         assert_eq!(next(ceiling, used, over, 0), raised);
+    }
+
+    #[test]
+    fn the_steady_pool_keeps_small_categories_whole_and_still_fits_them_all() {
+        const MIB: u64 = 1 << 20;
+        assert!(steady_wanted(None) && steady_wanted(Some("1")) && !steady_wanted(Some(" 0 ")));
+        // Series S, as the title sets them, on a card with a budget of 7378 MB.
+        let (own, asked) = (3977 * MIB, (7378 * MIB / 3) & !0xFFFF);
+        let categories = [1029, 96, 100, 80, 100, 16, 8, 16, 1, 0u64].map(|mb| mb * MIB);
+        let budgets = categories.map(|c| steady_category([c, (c * asked / own) & !0xFFFF]));
+        assert_eq!(budgets[5..], categories[5..]);
+        assert!(budgets[..5].iter().zip(&categories[..5]).all(|(b, c)| b < c));
+        assert!(budgets.iter().sum::<u64>() < asked);
     }
 
     #[test]

@@ -36,6 +36,14 @@
 //!   bytes it reads, so the stripe is queued instead, as today: its copy goes
 //!   with the next cut.
 //!
+//! Larp-Vannum, `LARP_HEAP_DIRECT=2` ([`finer`]): the same rule, asked of the bytes a write
+//! covers and not of 64 KiB around them. A stripe is [`SPAN`] bytes; before, one queued copy
+//! of a few bytes held back every write into its 64 KiB until the card was through with it, and
+//! so on for the next: a fifth of the writes, enough that nearly every submission still waited
+//! for the copy queue, 0.2 ms a time, eight times a frame. And a write between a submission's
+//! cut and its execution is asked the same two questions as one right after it: the card reads
+//! nothing of that submission at either moment, and the marks already count it as in flight.
+//!
 //! Title submissions waiting in submit-ahead's line (or held at a memory
 //! wait) are not counted as in flight, on purpose: none of them is cut yet,
 //! so a write in place before their cut reaches each of them whole, and the
@@ -53,11 +61,13 @@
 //! architectures keep the `SeqCst` fence.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 
 /// Bytes of a stripe: the heap's title range is cut into stripes of this
-/// size from address 0.
-const SPAN: usize = 64 << 10;
+/// size from address 0. What the card's constant buffers are laid out on.
+const SPAN: usize = 256;
+/// A stripe's without [`finer`].
+const WIDE: usize = 64 << 10;
 
 /// Opt-in CPU-mapped card memory (`LARP_HEAP_DIRECT=1|on|true|auto`;
 /// adapted from VGLALALA/vodka-rdna#79, @ddxsuperman). Defaults off because
@@ -72,10 +82,18 @@ fn requested(value: Option<&str>) -> bool {
     value.is_some_and(|v| {
         let v = v.trim();
         v == "1"
+            || v == "2"
             || v.eq_ignore_ascii_case("auto")
             || v.eq_ignore_ascii_case("on")
             || v.eq_ignore_ascii_case("true")
     })
+}
+
+/// `LARP_HEAP_DIRECT=2`: a write is asked for its own stripes, also between a cut and its
+/// execution (module comment). Changed while the title runs (`crate::abtest`): the marks are
+/// kept the same way for both.
+fn finer() -> bool {
+    crate::abtest::finer_direct()
 }
 
 /// Whether the fed heap may be made in CPU-mapped card memory: requires
@@ -84,8 +102,14 @@ pub(crate) fn mapped_heap_allowed(upload_heaps: bool) -> bool {
     upload_heaps
 }
 
-/// A stripe's `COPY` mark while its newest queued copy waits for a cut.
+/// A stripe's `COPY` mark while its newest queued copy waits for a cut. As kept ([`Marks`]) a
+/// mark is 32 bits: 4 billion submissions are years.
+#[cfg(test)]
 const PENDING: u64 = u64::MAX;
+
+fn kept(number: u64) -> u32 {
+    number.min(u64::from(u32::MAX) - 1) as u32
+}
 
 /// Whether a write in place is safe for a stripe whose marks are `copy` and
 /// `direct`, with submissions up to `cut` cut and up to `finished` done.
@@ -105,34 +129,34 @@ enum Verdict {
     InFlight,
 }
 
-/// The two marks of every stripe of the heap.
+/// The two marks of every stripe of the heap, side by side: `COPY` (`u32::MAX`: pending), then
+/// `DIRECT`.
 struct Marks {
-    copy: Box<[AtomicU64]>,
-    direct: Box<[AtomicU64]>,
-}
-
-fn stripes_of(from: usize, to: usize) -> std::ops::RangeInclusive<usize> {
-    from / SPAN..=(to - 1) / SPAN
+    /// Bytes of a stripe.
+    span: usize,
+    stripes: Box<[[AtomicU32; 2]]>,
 }
 
 impl Marks {
     /// For a heap of `heap_len` bytes whose first fill is queued: every
     /// stripe waits for its cut.
-    fn new(heap_len: usize) -> Marks {
-        let stripes = heap_len.div_ceil(SPAN);
-        Marks {
-            copy: (0..stripes).map(|_| AtomicU64::new(PENDING)).collect(),
-            direct: (0..stripes).map(|_| AtomicU64::new(0)).collect(),
-        }
+    fn new(heap_len: usize, span: usize) -> Marks {
+        let stripes = heap_len.div_ceil(span);
+        Marks { span, stripes: (0..stripes).map(|_| [AtomicU32::new(u32::MAX), AtomicU32::new(0)]).collect() }
+    }
+
+    fn stripes_of(&self, from: usize, to: usize) -> std::ops::RangeInclusive<usize> {
+        from / self.span..=(to - 1) / self.span
     }
 
     /// Heap offsets `[from, to)` (`from < to`) against submissions cut up to
     /// `cut` and finished up to `finished`.
     fn check(&self, from: usize, to: usize, finished: u64, cut: u64) -> Verdict {
         let mut verdict = Verdict::InPlace;
-        for s in stripes_of(from, to) {
-            let (Some(c), Some(d)) = (self.copy.get(s), self.direct.get(s)) else { return Verdict::CopyPending };
-            let (c, d) = (c.load(Relaxed), d.load(Relaxed));
+        for s in self.stripes_of(from, to) {
+            let Some([c, d]) = self.stripes.get(s) else { return Verdict::CopyPending };
+            let (c, d) = (c.load(Relaxed), u64::from(d.load(Relaxed)));
+            let c = if c == u32::MAX { u64::MAX } else { u64::from(c) };
             if !may_write(c, d, finished, cut) {
                 if c > finished {
                     return Verdict::CopyPending;
@@ -146,18 +170,18 @@ impl Marks {
     /// `[from, to)` written in place with submissions up to `cut` cut: the
     /// next one is the first to see it.
     fn wrote(&self, from: usize, to: usize, cut: u64) {
-        for s in stripes_of(from, to) {
-            if let Some(d) = self.direct.get(s) {
-                d.fetch_max(cut + 1, Relaxed);
+        for s in self.stripes_of(from, to) {
+            if let Some([_, d]) = self.stripes.get(s) {
+                d.fetch_max(kept(cut + 1), Relaxed);
             }
         }
     }
 
     /// `[from, to)` queued for a copy: pending until a cut takes it.
     fn queued(&self, from: usize, to: usize) {
-        for s in stripes_of(from, to) {
-            if let Some(c) = self.copy.get(s) {
-                c.store(PENDING, Relaxed);
+        for s in self.stripes_of(from, to) {
+            if let Some([c, _]) = self.stripes.get(s) {
+                c.store(u32::MAX, Relaxed);
             }
         }
     }
@@ -167,16 +191,17 @@ impl Marks {
     /// under its lock), so each stripe's newest copy is among them.
     fn sent(&self, ranges: impl Iterator<Item = (u64, u64)>, number: u64) {
         for (at, len) in ranges.filter(|&(_, len)| len > 0) {
-            for s in stripes_of(at as usize, (at + len) as usize) {
-                if let Some(c) = self.copy.get(s) {
-                    c.store(number, Relaxed);
+            for s in self.stripes_of(at as usize, (at + len) as usize) {
+                if let Some([c, _]) = self.stripes.get(s) {
+                    c.store(kept(number), Relaxed);
                 }
             }
         }
     }
 }
 
-static MARKS: OnceLock<Marks> = OnceLock::new();
+/// The marks by [`SPAN`] and by [`WIDE`] stripes, both kept, one asked ([`finer`]).
+static MARKS: OnceLock<[Marks; 2]> = OnceLock::new();
 
 /// The newest host submission past its cut ([`cut_locked`]). Set under the
 /// feed's lock.
@@ -205,8 +230,9 @@ static EPOCH: AtomicU64 = AtomicU64::new(0);
 static WRITING: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// Writes in place and bytes; announcements queued instead because of a
-/// mark (copy pending, submission in flight) and bytes; since the last line.
-static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+/// mark (copy pending, submission in flight) and bytes, and between a cut and its execution and
+/// bytes; since the last line.
+static COUNTS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 
 /// Whether writes in place are in use (the heap is in card memory the CPU
 /// maps and was filled): one load.
@@ -217,7 +243,7 @@ pub(super) fn in_use() -> bool {
 /// The heap's `heap_len` bytes went up whole by a queued copy (the first
 /// fill): every stripe waits for its cut.
 pub(super) fn start(heap_len: usize) {
-    let _ = MARKS.set(Marks::new(heap_len));
+    let _ = MARKS.set([Marks::new(heap_len, SPAN), Marks::new(heap_len, WIDE)]);
 }
 
 /// Whether a cut submission has not been handed to the card yet (P0,
@@ -229,15 +255,18 @@ pub(super) fn post_cut() -> bool {
 /// Heap offsets `[from, to)` (`from < to`): whether they may be written in
 /// place now. Under the feed's lock. Counted.
 pub(super) fn may(from: usize, to: usize) -> bool {
-    let Some(m) = MARKS.get() else { return false };
+    let Some([fine, wide]) = MARKS.get() else { return false };
     // P0: decided after a cut but before its execute, a write stamped
-    // `CUT + 1` would land ahead of that submission's GPU reads.
-    if post_cut() {
-        COUNTS[4].fetch_add(1, Relaxed);
-        COUNTS[5].fetch_add((to - from) as u64, Relaxed);
+    // `CUT + 1` would land ahead of that submission's GPU reads. (As one
+    // decided after its execute does: [`finer`] leaves both to the marks.)
+    let finer = finer();
+    if !finer && post_cut() {
+        COUNTS[6].fetch_add(1, Relaxed);
+        COUNTS[7].fetch_add((to - from) as u64, Relaxed);
         return false;
     }
-    let verdict = m.check(from, to, crate::host::finished(), CUT.load(Relaxed));
+    let marks = if finer { fine } else { wide };
+    let verdict = marks.check(from, to, crate::host::finished(), CUT.load(Relaxed));
     let bytes = (to - from) as u64;
     match verdict {
         Verdict::InPlace => {}
@@ -258,23 +287,23 @@ pub(super) fn may(from: usize, to: usize) -> bool {
 pub(super) fn wrote(from: usize, to: usize) {
     COUNTS[0].fetch_add(1, Relaxed);
     COUNTS[1].fetch_add((to - from) as u64, Relaxed);
-    if let Some(m) = MARKS.get() {
+    for m in MARKS.get().into_iter().flatten() {
         m.wrote(from, to, CUT.load(Relaxed));
     }
 }
 
 /// Heap offsets `[from, to)` were queued for a copy. Under the feed's lock.
 pub(super) fn queued(from: usize, to: usize) {
-    if let Some(m) = MARKS.get() {
+    for m in MARKS.get().into_iter().flatten() {
         m.queued(from, to);
     }
 }
 
 /// Submission `number`'s take of the queued copies (heap-relative offsets).
 /// Under the feed's lock.
-pub(super) fn sent(ranges: impl Iterator<Item = (u64, u64)>, number: u64) {
-    if let Some(m) = MARKS.get() {
-        m.sent(ranges, number);
+pub(super) fn sent(ranges: impl Iterator<Item = (u64, u64)> + Clone, number: u64) {
+    for m in MARKS.get().into_iter().flatten() {
+        m.sent(ranges.clone(), number);
     }
 }
 
@@ -368,32 +397,68 @@ pub(super) fn wait_written(epoch: u64) {
 
 /// The meter's line (`heapfeed::line`), when in use.
 pub(super) fn line(frames: f64) {
-    let c: [u64; 6] = std::array::from_fn(|i| COUNTS[i].swap(0, Relaxed));
+    let c: [u64; 8] = std::array::from_fn(|i| COUNTS[i].swap(0, Relaxed));
     if MARKS.get().is_none() {
         return;
     }
-    let all = c[0] + c[2] + c[4];
+    let all = c[0] + c[2] + c[4] + c[6];
     tracing::info!(
         "the fed graphics heap written in place (LARP_HEAP_DIRECT) per frame: {:.0} ranges ({:.2} MB); \
          queued instead, a copy into the stripe still pending {:.1} ({:.3} MB), \
-         the stripe seen by a submission in flight {:.1} ({:.3} MB); {:.2} % in place",
+         the stripe seen by a submission in flight {:.1} ({:.3} MB), a submission cut and not yet \
+         handed over {:.1} ({:.3} MB); {:.2} % in place",
         c[0] as f64 / frames,
         c[1] as f64 / 1e6 / frames,
         c[2] as f64 / frames,
         c[3] as f64 / 1e6 / frames,
         c[4] as f64 / frames,
         c[5] as f64 / 1e6 / frames,
+        c[6] as f64 / frames,
+        c[7] as f64 / 1e6 / frames,
         if all == 0 { 0.0 } else { 100.0 * c[0] as f64 / all as f64 },
     );
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Marks, PENDING, SPAN, Verdict, mapped_heap_allowed, may_write};
+    use super::{Marks, PENDING, SPAN, Verdict, WIDE, mapped_heap_allowed, may_write};
+
+    #[test]
+    fn a_small_copy_holds_its_own_bytes_and_not_the_64_kib_around_them() {
+        let (m, wide) = (Marks::new(3 * WIDE, SPAN), Marks::new(3 * WIDE, WIDE));
+        for m in [&m, &wide] {
+            m.sent([(0, 3 * WIDE as u64)].into_iter(), 1);
+            m.queued(WIDE + 512, WIDE + 520);
+        }
+        // Finer: the 256 bytes it lies in, and a range that meets them.
+        assert_eq!(m.check(WIDE + 600, WIDE + 610, 5, 5), Verdict::CopyPending);
+        assert_eq!(m.check(WIDE + 256, WIDE + 512, 5, 5), Verdict::InPlace);
+        assert_eq!(m.check(WIDE + 768, 2 * WIDE, 5, 5), Verdict::InPlace);
+        assert_eq!(m.check(0, 3 * WIDE, 5, 5), Verdict::CopyPending);
+        // As before: every byte of its 64 KiB, and no other.
+        assert_eq!(wide.check(WIDE + 60_000, WIDE + 60_004, 5, 5), Verdict::CopyPending);
+        assert_eq!(wide.check(0, WIDE, 5, 5), Verdict::InPlace);
+        assert_eq!(wide.check(2 * WIDE, 3 * WIDE, 5, 5), Verdict::InPlace);
+        assert_eq!(wide.check(3 * WIDE - 1, 3 * WIDE + 1, 5, 5), Verdict::CopyPending);
+        // The copy taken by 6 and run.
+        m.sent([((WIDE + 512) as u64, 8)].into_iter(), 6);
+        assert_eq!(m.check(WIDE + 512, WIDE + 520, 5, 6), Verdict::CopyPending);
+        assert_eq!(m.check(WIDE + 512, WIDE + 520, 6, 6), Verdict::InPlace);
+    }
+
+    #[test]
+    fn a_write_after_a_cut_is_held_by_the_marks_where_the_cut_submission_sees_the_bytes() {
+        let m = Marks::new(WIDE, SPAN);
+        m.sent([(0, WIDE as u64)].into_iter(), 1);
+        // Written for submission 8, which is then cut: its bytes stay, those beside them go.
+        m.wrote(0, 256, 7);
+        assert_eq!(m.check(0, 256, 7, 8), Verdict::InFlight);
+        assert_eq!(m.check(256, 512, 7, 8), Verdict::InPlace);
+    }
 
     #[test]
     fn extending_a_staged_copy_marks_the_next_stripe_until_completion() {
-        let marks = Marks::new(2 * SPAN);
+        let marks = Marks::new(2 * SPAN, SPAN);
         marks.sent([(0, (2 * SPAN) as u64)].into_iter(), 0);
         let at = SPAN - 6;
         let mut len = 5u64;
@@ -436,7 +501,7 @@ mod tests {
 
     #[test]
     fn a_copy_not_cut_yet_holds_past_finished_submissions() {
-        let m = Marks::new(4 * SPAN);
+        let m = Marks::new(4 * SPAN, SPAN);
         m.sent([(0, 4 * SPAN as u64)].into_iter(), 10);
         m.queued(SPAN + 5, SPAN + 9);
         assert_eq!(m.check(SPAN, SPAN + 16, 11, 11), Verdict::CopyPending);
@@ -450,7 +515,7 @@ mod tests {
 
     #[test]
     fn the_first_fill_holds_every_stripe_until_it_has_run() {
-        let m = Marks::new(3 * SPAN + 1);
+        let m = Marks::new(3 * SPAN + 1, SPAN);
         assert_eq!(m.check(0, 1, 50, 50), Verdict::CopyPending);
         assert_eq!(m.check(3 * SPAN, 3 * SPAN + 1, 50, 50), Verdict::CopyPending);
         m.sent([(0, (3 * SPAN + 1) as u64)].into_iter(), 51);
@@ -462,7 +527,7 @@ mod tests {
 
     #[test]
     fn a_write_in_place_holds_its_stripe_while_its_first_viewer_runs() {
-        let m = Marks::new(2 * SPAN);
+        let m = Marks::new(2 * SPAN, SPAN);
         m.sent([(0, 2 * SPAN as u64)].into_iter(), 1);
         // Written with submissions cut up to 7: 8 sees it first.
         m.wrote(10, 20, 7);
@@ -482,7 +547,7 @@ mod tests {
 
     #[test]
     fn the_first_viewer_is_the_queued_copys_submission_under_submit_ahead() {
-        let m = Marks::new(SPAN);
+        let m = Marks::new(SPAN, SPAN);
         let mut x = 0x2545_F491_4F6C_DD1Du64;
         let (mut cut, mut calls) = (0u64, 0u64);
         let mut line: std::collections::VecDeque<u64> = std::collections::VecDeque::new();
@@ -510,7 +575,7 @@ mod tests {
                 }
                 _ => {
                     m.wrote(0, 8, cut);
-                    waiting.push((m.direct[0].load(std::sync::atomic::Ordering::Relaxed), line.front().copied()));
+                    waiting.push((u64::from(m.stripes[0][1].load(std::sync::atomic::Ordering::Relaxed)), line.front().copied()));
                 }
             }
         }
@@ -520,7 +585,7 @@ mod tests {
     #[test]
     fn direct_is_opt_in_by_default() {
         assert!(!super::requested(None));
-        for value in ["auto", "1", "on", " TRUE "] {
+        for value in ["auto", "1", "2", "on", " TRUE "] {
             assert!(super::requested(Some(value)), "{value}");
         }
         for value in ["0", "off", " false ", "OFF", "unknown"] {

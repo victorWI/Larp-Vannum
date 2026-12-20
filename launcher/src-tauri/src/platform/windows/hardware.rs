@@ -66,18 +66,6 @@ pub(super) fn adapters() -> Vec<Adapter> {
     }
 }
 
-pub(crate) fn primary_display() -> Option<(u32, u32)> {
-    use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
-    let mut mode = DEVMODEW {
-        dmSize: std::mem::size_of::<DEVMODEW>() as u16,
-        ..Default::default()
-    };
-    // SAFETY: the primary display writes its physical pixels to the sized structure.
-    let ok = unsafe { EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, &mut mode) };
-    (ok.as_bool() && mode.dmPelsWidth > 0 && mode.dmPelsHeight > 0)
-        .then_some((mode.dmPelsWidth, mode.dmPelsHeight))
-}
-
 pub fn detect() -> Hardware {
     use windows::{
         Wdk::System::SystemServices::RtlGetVersion,
@@ -101,9 +89,7 @@ pub fn detect() -> Hardware {
     } else {
         "Windows".into()
     };
-    let mut hw = describe(adapters(), os);
-    (hw.display_width, hw.display_height) = primary_display().unzip();
-    hw
+    describe(adapters(), os)
 }
 
 fn describe(adapters: Vec<Adapter>, os: String) -> Hardware {
@@ -125,8 +111,6 @@ fn describe(adapters: Vec<Adapter>, os: String) -> Hardware {
         vendor_id: primary.as_ref().map(|card| card.vendor),
         vram_bytes: primary.as_ref().map(|card| card.vram),
         gpu: primary.map(|card| card.gpu),
-        display_width: None,
-        display_height: None,
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
         os,
     }

@@ -13,12 +13,12 @@ use serde::Serialize;
 use std::{collections::VecDeque, fmt::Write, path::Path};
 use tauri::{State, async_runtime};
 
-// The repository disables blank issues. Use the bug form's actual field IDs.
+// Larp-Vannum has no bug form: a plain issue with a title and a body.
 pub(crate) const ISSUE_URL: &str = concat!(
-    "https://github.com/skuza-oss/vodka/issues/new?template=bug_report.yml",
-    "&title=The%20game%20closed%20unexpectedly",
-    "&what=The%20game%20closed%20unexpectedly.%20See%20diagnostics%20below.",
-    "&logs=Review%20and%20paste%20the%20copied%20diagnostics%20here."
+    "https://github.com/victorWI/Larp-Vannum/issues/new",
+    "?title=The%20game%20closed%20unexpectedly",
+    "&body=The%20game%20closed%20unexpectedly.%20See%20diagnostics%20below.",
+    "%20Review%20and%20paste%20the%20copied%20diagnostics%20here."
 );
 
 const MAX_LINES: usize = 100;
@@ -241,7 +241,7 @@ fn report(
     let version = updater::CURRENT_VERSION;
     let runtime = runtime_version(build.as_deref(), launcher_build, version);
     let mut text = format!(
-        "VODKA diagnostics\nLauncher {version} (build {launcher_build})\nRuntime {runtime} (build {})\n\
+        "Vannum diagnostics\nLauncher {version} (build {launcher_build})\nRuntime {runtime} (build {})\n\
          OS: {}\n{}\nLogical cores: {}\n",
         build.as_deref().unwrap_or(UNKNOWN),
         scrub.line(&hw.os),
@@ -285,7 +285,7 @@ fn report(
                 active.push(format!("dlss_int8={}", opt.dlss_int8));
             }
             let memory = format!(
-                "est. {:.1} / {:.1} GB usable on {:.1} GB",
+                "est. {} / {} GB usable on {} GB",
                 fit.estimated_gb, fit.budget_gb, fit.total_vram_gb
             );
             let _ = writeln!(

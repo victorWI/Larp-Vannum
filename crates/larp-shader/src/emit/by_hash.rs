@@ -553,6 +553,9 @@ pub(crate) fn opt_profile_of(h: u64) -> OptProfile {
     if h == 0 {
         return OptProfile::Auto;
     }
+    if let Some(name) = super::recipe::profile() {
+        return OptProfile::parse(name).expect("a recipe names a profile there is");
+    }
     let env = env_profiles();
     if let Some(&prof) = env.map.get(&h) {
         return prof;
