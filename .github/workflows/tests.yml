@@ -30,6 +30,7 @@ jobs:
       - run: cargo test --locked -p larp-gpu --lib vannum
       - run: cargo test --locked -p larp-gpu --lib light_program
       - run: cargo test --locked -p larp-gpu --lib no_switch_of
+      - run: cargo test --locked -p larp-overlay --lib
       - run: cargo test --locked -p larp-shader --lib
       - run: cargo test --locked -p larp-shader --test key
       - run: cargo test --locked -p larp-gpu --lib heapfeed

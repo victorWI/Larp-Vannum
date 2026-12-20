@@ -89,3 +89,19 @@ pub fn ask_overlay_opacity(percent: u32) {
 pub fn overlay_opacity() -> u32 {
     OPACITY.load(Ordering::Relaxed)
 }
+
+/// Larp-Vannum's F12 light test at the top of the picture: what it does and how far it is
+/// (`part` of 1), in the card the shader progress uses.
+pub fn show_test(headline: &str, detail: &str, part: f32) {
+    const STEPS: u64 = 1000;
+    show_progress(larp_overlay::Notice::Progress {
+        headline: headline.to_owned(),
+        detail: Some(detail.to_owned()),
+        done: Some(((part.clamp(0.0, 1.0) * STEPS as f32) as u64, STEPS)),
+        warning: None,
+    });
+}
+
+pub fn hide_test() {
+    hide_top();
+}

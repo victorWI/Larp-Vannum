@@ -1,5 +1,10 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.10 beta**: Vannum now runs on **VODKA 0.8.1** instead of 0.7.7. All of our changes and F10 switches are still there.
+  - **What VODKA 0.8.1 adds**: the processor does less work for every draw. Busy streets are where our city lag comes from, so that is where it should help. Copies and depth buffers take less video memory. It also fixes black ground on Radeon cards, distant street lamps and black squares in the sun. VODKA calls the gain small, and it has not been measured on this PC yet.
+  - **F10 and F9** have VODKA's new look. **Vannum** is now a tab of the new menu. Every change saves at once, and "Reset" needs a second press. The shader loading bar is VODKA's new one.
+  - **The first start builds the shaders again**, because the translator changed.
+  - **To compare it with 0.5.9**: keep 0.5.9 installed and don't run Setup. Unpack the zip into a folder of its own, for example `C:\Games\Vannum-0.5.10`, and start `vannum-launcher.exe` there. That copy keeps its own launcher settings, shaders, F10 choices and logs, so 0.5.9 stays as it is.
 - **New in 0.5.9 beta**: texture memory that borrows free video memory, and two new tests.
   - **Texture memory**: it was held at exactly 2.4 GB. That filled up before the world had even loaded, so streets came in late and the map sometimes never opened. Now it can grow by up to 0.75 GB while the card has room, and gives it back before the card gets full (F10 > Vannum > Extra texture room). Set Texture memory back to 2.4 GB: 3.2 GB filled the card.
   - **Busy streets**: in the city the game waited 25 to 60 ms a frame for the 8 threads that translate its drawing. A measuring run now tries 12 against 8, switching every five seconds, so one drive shows which is faster.
@@ -52,4 +57,4 @@ Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and ke
 - 1 GB of RAM for unpacked game data instead of 512 MB, so places you come back to load more smoothly.
 - From before: steady texture pool, video memory priorities, F12 reload, measuring runs.
 
-Built on VODKA 0.7.7. You need your own copy of the game.
+Built on VODKA 0.8.1. You need your own copy of the game.

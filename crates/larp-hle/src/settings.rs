@@ -26,7 +26,7 @@
 //! at the launch by its environment variable and is in neither the file nor
 //! the menu (`larp_game::settings::Setting::at_launch`).
 
-mod autodetail;
+pub(crate) mod autodetail;
 mod file;
 mod menu;
 mod panels;

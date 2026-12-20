@@ -113,6 +113,7 @@ pub(super) fn edit(s: &mut State, item: Item, action: Action, now: Instant) -> b
             s.menu.status = None;
             return true;
         }
+        Item::Vannum(i) => return vannum_edit(s, i, action),
         Item::Control(id) => {
             let at = s.menu.shown_index(item).unwrap_or_else(|| controls::index(id));
             let switch = matches!(controls::control(id, Some(at), false), Control::Switch(_));
@@ -135,6 +136,38 @@ pub(super) fn edit(s: &mut State, item: Item, action: Action, now: Instant) -> b
     true
 }
 
+/// A Vannum switch is saved at once (`larp_gpu::vannum::pick`): it is a line of its own file,
+/// and the run takes it now or at the next start, as the switch says.
+fn vannum_edit(s: &mut State, i: usize, action: Action) -> bool {
+    use larp_gpu::vannum;
+    let Some(switch) = vannum::SWITCHES.get(i) else {
+        if action != Action::Press {
+            return false;
+        }
+        if s.menu.armed {
+            let result = vannum::forget().map_err(|e| format!("Could not remove {} ({e}).", vannum::FILE));
+            s.menu.report(result, "Back to what Vannum recommends, from the next start.");
+        }
+        s.menu.armed = !s.menu.armed;
+        return true;
+    };
+    let count = switch.choices.len();
+    let on_off = count == 2 && switch.choices[0].1 == "off" && switch.choices[1].1 == "on";
+    let steps = Steps { order: (0..count).collect(), at: vannum::standing(i).at };
+    let Some(to) = steps.next(action, on_off) else { return false };
+    match vannum::pick(i, to) {
+        Ok(applied) => {
+            if applied && switch.key == "LARP_AUTO_DETAIL" {
+                crate::settings::autodetail::set(switch.choices[to].0);
+            }
+            let later = if switch.live { "" } else { ", from the next start" };
+            s.menu.report(Ok(()), &format!("{}: {}{later}", switch.label, switch.choices[to].1));
+        }
+        Err(e) => s.menu.report(Err(format!("Could not save {} ({e}).", vannum::FILE)), ""),
+    }
+    true
+}
+
 /// Saves the step still waiting, if any. False if that failed.
 pub(super) fn flush(s: &mut State) -> bool {
     let Some(p) = s.menu.pending.take() else { return true };
@@ -152,6 +185,8 @@ fn commit(s: &mut State, item: Item, index: Pick) {
             let Some(o) = s.opts.iter().position(|o| o.def.key == key) else { return };
             change(s, o, index);
         }
+        // Saved when changed.
+        Item::Vannum(_) => {}
     }
 }
 

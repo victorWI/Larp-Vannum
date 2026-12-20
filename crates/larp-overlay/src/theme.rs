@@ -107,6 +107,25 @@ impl Theme {
         danger: Rgb::hex(0xf87171),
     };
 
+    /// Larp-Vannum's own, as its launcher's (`launcher/src/theme.css`).
+    pub const VANNUM: Self = Self {
+        bg: Rgb::hex(0x0b0a17),
+        panel: Rgb::hex(0x121022),
+        surface: Rgb::hex(0x1b1930),
+        hover: Rgb::hex(0x2a2747),
+        line: Rgb::hex(0x252240),
+        line_strong: Rgb::hex(0x433e68),
+        fg: Rgb::hex(0xf4f1fb),
+        muted: Rgb::hex(0xa9a3c4),
+        subtle: Rgb::hex(0x746e94),
+        accent: Rgb::hex(0xff8363),
+        on_accent: Rgb::hex(0x1c0a12),
+        ok: Rgb::hex(0x5fd6a4),
+        warn: Rgb::hex(0xffc46b),
+        on_warn: Rgb::hex(0x1a1200),
+        danger: Rgb::hex(0xff7d8d),
+    };
+
     const OBSIDIAN: Self = Self {
         bg: Rgb::hex(0x0c0c0c),
         panel: Rgb::hex(0x121212),
@@ -262,6 +281,7 @@ impl Theme {
             if key == "preset" {
                 theme = match value.to_ascii_lowercase().as_str() {
                     "ember" => Self::EMBER,
+                    "vannum" => Self::VANNUM,
                     "obsidian" => Self::OBSIDIAN,
                     "paper" => Self::PAPER,
                     "vice" => Self::VICE,
@@ -302,8 +322,8 @@ impl Theme {
 mod tests {
     use super::*;
 
-    const PRESETS: [&str; 9] = [
-        "ember", "obsidian", "paper", "vice", "ocean", "leonida", "zinc", "chalk", "ink",
+    const PRESETS: [&str; 10] = [
+        "vannum", "ember", "obsidian", "paper", "vice", "ocean", "leonida", "zinc", "chalk", "ink",
     ];
 
     #[test]

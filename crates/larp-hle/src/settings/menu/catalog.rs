@@ -15,10 +15,13 @@ pub(super) enum Tab {
     Controls,
     KeyBindings,
     Advanced,
+    /// Larp-Vannum's own switches (`larp_gpu::vannum`), kept in `vannum-choices.ini`.
+    Vannum,
 }
 
 impl Tab {
-    pub(super) const ALL: [Tab; 5] = [Self::Graphics, Self::Display, Self::Controls, Self::KeyBindings, Self::Advanced];
+    pub(super) const ALL: [Tab; 6] =
+        [Self::Graphics, Self::Display, Self::Controls, Self::KeyBindings, Self::Advanced, Self::Vannum];
 
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -27,6 +30,7 @@ impl Tab {
             Self::Controls => "Controls",
             Self::KeyBindings => "Key bindings",
             Self::Advanced => "Advanced",
+            Self::Vannum => "Vannum",
         }
     }
 }
@@ -35,6 +39,9 @@ impl Tab {
 pub(super) enum Item {
     Option(&'static str),
     Control(Id),
+    /// A Vannum switch by its place in `larp_gpu::vannum::SWITCHES`; one past the last: the row
+    /// that forgets the player's picks.
+    Vannum(usize),
 }
 
 pub(super) struct Group {
@@ -55,7 +62,26 @@ pub(super) fn groups(tab: Tab) -> &'static [Group] {
         Tab::Controls => CONTROLS,
         Tab::KeyBindings => BINDINGS,
         Tab::Advanced => &[RENDERING, OVERRIDES, SHADOWS, LIGHTING, WATER, TEXTURES, WORLD],
+        Tab::Vannum => vannum_groups(),
     }
+}
+
+/// The Vannum tab: every switch, then the row that puts them all back.
+fn vannum_groups() -> &'static [Group] {
+    static GROUPS: std::sync::OnceLock<[Group; 2]> = std::sync::OnceLock::new();
+    GROUPS.get_or_init(|| {
+        let n = larp_gpu::vannum::SWITCHES.len();
+        let switches: &'static [Item] = Vec::leak((0..n).map(Item::Vannum).collect());
+        [
+            Group {
+                title: "Vannum",
+                note: Some("Larp-Vannum's own changes. Each can be turned off on its own."),
+                major: true,
+                items: switches,
+            },
+            group("Defaults", Vec::leak(vec![Item::Vannum(n)])),
+        ]
+    })
 }
 
 const OVERRIDES: Group = Group {
@@ -536,6 +562,7 @@ mod tests {
             Id::PromptStyle, Id::ResetDefaults,
         ].map(Item::Control));
         expected.extend((0..mnk::CONTROLS.len()).map(|i| Item::Control(Id::Bind(i))));
+        expected.extend((0..=larp_gpu::vannum::SWITCHES.len()).map(Item::Vannum));
 
         for tab in Tab::ALL {
             let mut labels = std::collections::HashSet::new();
@@ -549,6 +576,8 @@ mod tests {
                         (w.label, w.about)
                     }
                     Item::Control(id) => controls::words(id),
+                    Item::Vannum(i) => larp_gpu::vannum::SWITCHES.get(i)
+                        .map_or(("Back to what Vannum recommends", "Forgets every pick."), |s| (s.label, s.about)),
                 };
                 assert!((1..=34).contains(&label.chars().count()), "{tab:?}: {label}");
                 assert!((1..=200).contains(&about.chars().count()), "{label}: {about}");

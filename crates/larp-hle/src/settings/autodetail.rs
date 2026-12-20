@@ -126,7 +126,7 @@ static RUN: Mutex<Run> = Mutex::new(Run { aim: None, asked: false, last: None })
 /// The player's pick in F10 (`larp_gpu::vannum`), from now on: the draw distance goes back
 /// to the menu's own and is measured anew. Not in a measuring run, whose test its steps
 /// would hide.
-pub(super) fn set(value: &str) {
+pub(crate) fn set(value: &str) {
     let mut run = RUN.lock().unwrap_or_else(|e| e.into_inner());
     *run = Run { aim: aim_from(Some(value)).filter(|_| !larp_gpu::abtest::on()), asked: true, last: None };
     if STEP.swap(0, Relaxed) != 0 {

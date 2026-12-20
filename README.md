@@ -20,7 +20,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 3. Start menu → **Vannum - collect logs**. Send `vannum-logs.zip` from the desktop. It holds no Windows user name and nothing is uploaded by itself.
 4. Start menu → **Vannum - measuring off**.
 
-## What is different from VODKA 0.7.7
+## What is different from VODKA 0.8.1
 
 | Change | Where | State |
 |---|---|---|
@@ -40,7 +40,7 @@ For **Americas Launcher**, add a custom runner and, under "Already have it?", pi
 | **Light test**, F12 in a measuring run: the programs of bounced light in each way they can be built, by turns | `crates/larp-hle/src/settings/sweep.rs`, `crates/larp-gpu/src/pipeline/sorts.rs`, `crates/larp-shader/src/emit/recipe.rs` | New |
 | **Direct writes**: the fed heap in card memory the processor writes to, VODKA's own (`LARP_HEAP_DIRECT`). Level 2 is ours: a write is checked against its own 256 bytes, not the 64 KiB around it, and not held back between a submission's cut and its execution | `crates/larp-gpu/src/heapfeed/direct.rs` | Level 1 took 1.6 ms of standing still off a frame on an RX 6650 XT. Level 2 took 0.36 ms of waits off in 0.5.7, too little to show in the frame: off again until pictures show it draws right. Does nothing before Windows 11 24H2. VODKA's other way, one program for all copies (`LARP_HEAP_SCATTER`), took 6 ms a frame here |
 | **Whole buffers written directly** (`LARP_OBJECT_DIRECT`), VODKA's own | `crates/larp-gpu/src/shadow/objdirect.rs` | Off. Gained nothing in 0.5.7's measuring run, and cars vanished while it was switched |
-| **F10 menu and shader loading screen** in Vannum's own look: smooth letters (Archivo, OFL), fewer rows, Left/Right changes a value at once | `crates/larp-gpu/src/overlay/sans.rs`, `crates/larp-hle/src/settings/menu.rs` | New |
+| **Vannum tab in F10**: every change of ours as a switch in VODKA's menu, saved in `vannum-choices.ini` beside the program | `crates/larp-hle/src/settings/menu/catalog.rs`, `view.rs`, `change.rs`, `crates/larp-gpu/src/vannum.rs` | Moved into VODKA 0.8.1's new menu in 0.5.10 |
 | **Tiled memory sharing** on Radeon (`LARP_ALIAS_TILED`), VODKA's own | `package/vannum.ini` | Off, to be tested alone |
 | **Installer** and a release for every new `VANNUM_VERSION` | `scripts/vannum-setup.nsi`, `.github/workflows/build.yml` | New |
 | **More RAM for unpacked game data**: 1 GB instead of 512 MB | `package/vannum.ini` (`LARP_INFLATE_CACHE_MB`) | Not yet tried in the game |

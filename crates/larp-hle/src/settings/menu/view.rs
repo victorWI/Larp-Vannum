@@ -156,6 +156,7 @@ fn setting(s: &State, item: Item) -> Setting {
             });
             Setting { label: catalog::words(key).label.into(), control, tag, changed }
         }
+        Item::Vannum(i) => vannum_setting(s, i),
         Item::Control(id) => {
             if let Some((_, value)) = controls::fixed(id) {
                 return Setting {
@@ -178,6 +179,43 @@ fn setting(s: &State, item: Item) -> Setting {
     }
 }
 
+/// A Vannum switch's row, or the row that forgets the picks.
+fn vannum_setting(s: &State, i: usize) -> Setting {
+    use larp_gpu::vannum;
+    let Some(switch) = vannum::SWITCHES.get(i) else {
+        let text = if s.menu.armed { "Press again to reset" } else { "Reset" };
+        return Setting { label: "Back to what Vannum recommends".into(), control: Control::Button(text.into()), tag: None, changed: false };
+    };
+    let standing = vannum::standing(i);
+    let count = switch.choices.len();
+    let on_off = count == 2 && switch.choices[0].1 == "off" && switch.choices[1].1 == "on";
+    let control = match standing.at {
+        Some(at) if on_off => Control::Switch(at == 1),
+        Some(at) => Control::Stepper { value: standing.text.clone(), index: at, count },
+        None => Control::Fixed(standing.text.clone()),
+    };
+    let tag = standing.still.is_some().then(|| "Next start".into());
+    Setting { label: switch.label.into(), control, tag, changed: standing.own }
+}
+
+fn vannum_info(i: usize) -> Info {
+    use larp_gpu::vannum;
+    let Some(switch) = vannum::SWITCHES.get(i) else {
+        return Info {
+            title: "Back to what Vannum recommends".into(),
+            about: format!("Forgets every pick on this tab ({}). Applies at the next start.", vannum::FILE),
+            ..Info::default()
+        };
+    };
+    let standing = vannum::standing(i);
+    let mut facts = vec![("Applies".into(), if switch.live { "Now" } else { "Next start" }.into())];
+    if let Some(still) = standing.still {
+        facts.push(("This run".into(), still));
+    }
+    facts.push(("Saved in".into(), vannum::FILE.into()));
+    Info { title: switch.label.into(), about: switch.about.into(), facts, ..Info::default() }
+}
+
 fn fixed_info(title: &str, about: &str, var: &str) -> Info {
     Info {
         title: title.into(),
@@ -190,6 +228,7 @@ fn info(s: &State, item: Item) -> Info {
     let report = match item {
         Item::Option(key) => framegen::report(s, key),
         Item::Control(_) => Default::default(),
+        Item::Vannum(i) => return vannum_info(i),
     };
     let mut facts = Vec::new();
     let (title, about, applies, default, reset) = match item {
@@ -217,6 +256,7 @@ fn info(s: &State, item: Item) -> Info {
             let reset = s.menu.shown_index(item).or(opt.wanted).is_some();
             (words.label, words.about.to_owned(), report.applies.unwrap_or(applies), default, reset)
         }
+        Item::Vannum(_) => unreachable!("answered above"),
         Item::Control(id) => {
             let (label, about) = controls::words(id);
             if let Some((var, _)) = controls::fixed(id) {
@@ -239,6 +279,7 @@ fn status(s: &State, item: Item) -> Option<Status> {
     let text = match item {
         Item::Control(_) if s.menu.rebind.is_some() => "Press a key or Mouse1 to Mouse5.".into(),
         Item::Control(_) => controls::active().err()?.to_owned(),
+        Item::Vannum(_) => return None,
         Item::Option(key) => {
             let opt = option(s, key)?;
             if s.manager.is_none() && opt.def.target.in_block() && !opt.def.at_launch() {
