@@ -27,12 +27,12 @@ pub(crate) use sources::{SaveSource, find_saves};
 include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
 
 pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
-
-// The published v0.7.2 pack is unchanged in v0.7.3. Pin one digest over
+// The pack our build compiles from VODKA 0.8.1's shaders (Larp-Vannum 0.5.10). Pin one digest over
+// the sorted release manifest (name, NUL, binary SHA-256), including the
 // the sorted release manifest (name, NUL, binary SHA-256), including the
 // guarded variant. Regenerate with bundled_shader_fingerprint when shipping
 // changed replacements. Launcher-only builds never read Cargo's DXC outputs.
-const SHADER_PACK_SHA256: &str = "0fa6e8f72eff21e413135767c7817a0e5c7a4218c5299b8c17e45dd4eca0fbd5";
+const SHADER_PACK_SHA256: &str = "a7bf83d78e3401f0bcdf73e1e8495a4c6999fb7a11979f65966ebb2c4fde5b22";
 
 /// Larp-Vannum compiles the pack itself, so its bytes are not VODKA's. `package-vannum.ps1`
 /// writes the digest of what it packs beside the folder; without one, VODKA's.
