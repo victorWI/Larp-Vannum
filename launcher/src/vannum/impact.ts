@@ -39,7 +39,7 @@ export const IMPACT: Record<string, Impact> = {
   frame_warp: e(0, 0, 1, 0, 'Shifts the last frame to your newest mouse movement. NVIDIA only.', { smooth: 1, only: 'nvidia' }),
   frame_warp_reach: e(0, 0, 0, 0, 'How far Frame Warp may shift the picture.', { only: 'nvidia' }),
   ray_reconstruction: e(1, 0, 1, 2, 'NVIDIA\'s denoiser for ray-traced light: cleaner reflections, a little slower.', { only: 'nvidia' }),
-  neural_rendering: e(3, 0, 2, 3, 'DLSS 5 repaints every frame with an AI model. Very heavy.', { only: 'newest' }),
+  neural_rendering: e(3, 0, 2, 3, 'DLSS 5 repaints every frame with an AI model. Very heavy.', { only: 'nvidia' }),
   neural_rendering_scale: e(2, 0, 1, 1, 'The resolution DLSS 5 works at.', { only: 'newest' }),
   vsync: e(0, 0, 0, 0, 'Stops tearing, can add delay. With a capped frame rate it rarely matters.', { smooth: 1 }),
   allowTearing: e(0, 0, 0, 0, 'Lets frames show the moment they are ready. Lower delay, possible tearing.', { smooth: 1 }),
@@ -122,6 +122,8 @@ export interface Personal {
   score: number
   /** What it means on this PC. */
   reason: string
+  /** What it mostly changes here, for the line under the setting's name. */
+  axis?: 'speed' | 'video memory' | 'smoothness'
 }
 
 const NA: Record<Only, (pc: PcRead) => string | null> = {
@@ -132,28 +134,31 @@ const NA: Record<Only, (pc: PcRead) => string | null> = {
 }
 
 export function personal(key: string, pc: PcRead): Personal | undefined {
+  // Neural rendering's fine-tuning rows follow the main switch: hidden away where it can't run.
+  const parent = key.startsWith('neural_rendering_') ? IMPACT.neural_rendering : undefined
+  if (parent?.only && NA[parent.only](pc)) return { level: 'na', score: -1, reason: NA[parent.only](pc)! }
   const i = IMPACT[key]
   if (!i) return undefined
   const missing = i.only ? NA[i.only](pc) : null
   if (missing) return { level: 'na', score: -1, reason: missing }
   const gpuW = Math.max(0.55, Math.min(1.45, 0.45 + pc.gpuLoad * 0.75))
-  const parts: [number, string][] = [
+  const parts: [number, string, Personal['axis']][] = [
     [i.gpu * gpuW, pc.limit === 'graphics card'
       ? `Changes how hard your ${pc.gpu} works, and it is the limit at your resolution.`
-      : `Changes how hard your ${pc.gpu} works; it has room left at ${pc.width}×${pc.height}.`],
+      : `Changes how hard your ${pc.gpu} works; it has room left at ${pc.width}×${pc.height}.`, 'speed'],
     [i.cpu * pc.cpuLoad, pc.limit === 'processor'
       ? `Changes the load on your ${pc.cpu}, which sets the pace in busy streets.`
-      : `Changes the load on your ${pc.cpu}.`],
+      : `Changes the load on your ${pc.cpu}.`, 'speed'],
     [i.vram * pc.vramLoad, pc.vramGb <= 8
       ? `Changes video memory use, and ${pc.vramGb} GB is tight in this game.`
-      : `Changes video memory use; ${pc.vramGb} GB leaves room.`],
-    [(i.smooth ?? 0) * 0.95, 'Changes how smooth it feels more than the fps number.'],
+      : `Changes video memory use; ${pc.vramGb} GB leaves room.`, 'video memory'],
+    [(i.smooth ?? 0) * 0.95, 'Changes how smooth it feels more than the fps number.', 'smoothness'],
   ]
   parts.sort((a, b) => b[0] - a[0])
-  const [score, reason] = parts[0]
+  const [score, reason, axis] = parts[0]
   const level: Level = score >= 2.95 ? 'big' : score >= 1.3 ? 'some' : score >= 0.5 ? 'small' : 'none'
   const looks = i.look >= 2 && level !== 'big' ? ' Mostly changes how it looks.' : ''
-  return { level, score, reason: level === 'none' ? (i.look ? 'Changes the look, not the speed.' : 'Little effect either way.') : reason + looks }
+  return { level, score, axis, reason: level === 'none' ? (i.look ? 'Changes the look, not the speed.' : 'Little effect either way.') : reason + looks }
 }
 
 export const LEVEL_TEXT: Record<Level, string> = {
@@ -195,6 +200,6 @@ export function ranked(keys: Iterable<string>, pc: PcRead): { key: string; p: Pe
     .sort((a, b) => b.p.score - a.p.score)
 }
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 }

@@ -341,12 +341,12 @@ export const launchFields: LaunchFieldMeta[] = [
 ]
 
 export const settingsTabs: { id: SettingsTab; label: string }[] = [
-  { id: 'foryou', label: 'For your PC' },
-  { id: 'upscaling', label: 'Performance' },
-  { id: 'graphics', label: 'Display' },
-  { id: 'quality', label: 'Quality & World' },
-  { id: 'effects', label: 'Effects & Camera' },
-  { id: 'vannum', label: 'Vannum' },
+  { id: 'upscaling', label: 'Smoothness' },
+  { id: 'memory', label: 'Video memory' },
+  { id: 'quality', label: 'Picture' },
+  { id: 'effects', label: 'Camera & effects' },
+  { id: 'graphics', label: 'Screen' },
+  { id: 'vannum', label: 'Vannum lab' },
   { id: 'keybinds', label: 'Mouse & Keyboard' },
   { id: 'controller', label: 'Controller' },
   { id: 'game', label: 'Game & Launcher' },
@@ -517,12 +517,14 @@ export const postfxFields: string[] = [
 
 /** World detail & population: lower to cut CPU load in the city (applied live). */
 export const worldFields: string[] = [
-  'texture_detail', 'texture_sharpness', 'anisotropic_filtering', 'full_reflections', 'draw_scale', 'crowd_density', 'traffic_density',
+  'texture_sharpness', 'anisotropic_filtering', 'full_reflections', 'draw_scale', 'crowd_density', 'traffic_density',
 ]
+
+/** Larp-Vannum: the Video memory page. The Vannum texture memory switch is added by src/vannum/goals.ts. */
+export const memoryFields: string[] = ['console', 'texture_detail', 'streamBudget', 'cardBudget', 'keptMipsMb', 'dstorageCacheGb']
 
 /** Dedicated Upscaling & Frame Gen tab fields. */
 export const upscalingTabFields: string[] = [
-  'console',
   'frame_rate',
   'frame_pacing',
   'upscaler',
@@ -562,10 +564,6 @@ export const advancedEngineFields: string[] = [
   'gpuCrashDiagnostics',
   'subrenderWorkers',
   'mipBias',
-  'streamBudget',
-  'cardBudget',
-  'keptMipsMb',
-  'dstorageCacheGb',
   'scaling_mode',
   'taa',
   'motion_blur_limit',

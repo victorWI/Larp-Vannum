@@ -1,5 +1,12 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.12 beta**: Settings rebuilt around what you want to fix.
+  - **Pages by goal**: Smoothness, Video memory, Picture, Camera & effects and Screen, then Vannum lab, controls and the launcher. Under each name: what it covers and, on its own line, how many settings you changed there.
+  - **Video memory bar** on top of every goal page: how your card's memory is used, and what a choice would free or add while you point at it (VODKA's estimate).
+  - **Shorter rows**: the name, what it does on your PC ("Big on your PC: video memory") and the control. The explanation pops up when you point at the ⓘ beside the name. Settings that barely matter on your PC fold away under "more settings".
+  - **Choices you can see**: Console Profile and Texture detail as tiles with their cost, Upscaler quality from Sharper to Faster with the resolution it draws, and Texture memory on the Video memory page with 2.4 GB marked for 8 GB cards.
+  - **Changed settings** show a dot and "Changed · Reset to default".
+  - The Test run page starts with a backup and a settings check.
 - **New in 0.5.11 beta**: one test session that tells us much more, a new launcher, and VODKA 0.9.0.
   - **VODKA 0.9.0** underneath: smoother frame times, fewer driving freezes (its packed-data cache is now off unless asked for), and many fixes. The first start builds the shaders again.
   - **New launcher layout**: Play shows your graphics card, video memory, processor and RAM, which one most likely holds you back, and the settings that matter most on them. Every setting has a label: **Big for your PC**, **Noticeable**, **Small** or **No speed effect**, with small meters for speed, video memory and looks. Settings → **For your PC** lists them all from big to small. **Vannum** in Settings has the same switches as F10 > Vannum.

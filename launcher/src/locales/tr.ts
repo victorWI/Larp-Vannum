@@ -2118,4 +2118,8 @@ export default {
   "Prepare shaders before benchmarking: otherwise VIrage measures shader compilation, not the game.": "Kıyaslamadan önce gölgelendiricileri hazırlayın: aksi halde VIrage oyunu değil, gölgelendirici derlemesini ölçer.",
   "Wait for shader preparation to finish.": "Gölgelendirici hazırlığının bitmesini bekleyin.",
   "For your PC": "Bilgisayarın için",
+  "Smoothness": "Akıcılık",
+  "Picture": "Görüntü",
+  "Camera & effects": "Kamera ve efektler",
+  "Vannum lab": "Vannum lab",
 } satisfies Record<string, string>

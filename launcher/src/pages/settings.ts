@@ -1,7 +1,7 @@
 import { pinKeys } from '../runner-settings'
 import { presetAdvice } from '../budget'
 import { fitBadges, icons, launchFields, settingsTabs } from '../controls'
-import { currentFit, renderFitBar } from '../vram-fit'
+import { currentFit } from '../vram-fit'
 import { setNotice, updateSyncPill } from '../feedback'
 import { t } from '../i18n'
 import { flushSettingWrites, saveConfig } from '../persistence'
@@ -18,9 +18,9 @@ import { settingsSections } from './settings/sections'
 import { filterRow, highlighted, searchTerms } from './settings/search'
 import { changedSettings } from './settings/defaults'
 import './settings/settings.css'
-import { impactBadge, impactWhy } from '../vannum/impact'
 import { pc } from '../vannum/store'
-import { renderForYouSection, renderVannumSection } from '../vannum/tune'
+import { renderVannumSection } from '../vannum/tune'
+import { GOAL_ICON, GOAL_SUB, GOAL_TABS, memStrip, shapeGoal, shapeRows, wireMemPreview } from '../vannum/goals'
 
 export { applyBestPreset } from './settings/presets'
 export { resetActiveSettingsTab, resetSetting } from './settings/defaults'
@@ -104,34 +104,40 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
 }
 
 function renderSettings(): string {
-  return `<div class="settings-shell">
-    <div class="settings-tools">
-      <div class="search-wrap">
-        <span class="search-icon">${icons.search}</span>
-        <input type="text" class="input" id="setting-search" value="${esc(state.search)}"
-          placeholder="${tx('Search settings…')}" autocomplete="off" spellcheck="false"
-          aria-label="${tx('Search settings')}" aria-keyshortcuts="/ Control+k">
-        <kbd aria-hidden="true">/</kbd>
-        <button type="button" class="search-clear" id="search-clear" data-action="clear-search" aria-label="${tx('Clear search')}">${icons.close}</button>
-      </div>
-      <button type="button" class="btn sm" id="changed-filter" data-action="changed-filter" aria-pressed="${state.changedOnly}">
-        ${tx('Changed')} <b id="changed-count"></b>
-      </button>
-      <button type="button" class="btn sm ghost" id="reset-tab-btn" data-action="reset-tab"
-        title="${tx('Reset section')}" aria-label="${tx('Reset section')}">
-        ${icons.revert}<span>${tx('Reset section')}</span>
-      </button>
-      <span class="sync-pill" id="settings-sync-pill" role="status"></span>
-    </div>
+  wireMemPreview(currentFit)
+  return `<div class="settings-shell goal-shell">
     <div class="settings-layout">
-      <div class="settings-sections" role="tablist" aria-orientation="vertical" aria-label="${tx('Settings categories')}">
-        ${settingsTabs.map(({ id, label }) => `<button type="button" role="tab" id="category-${id}"
-          aria-controls="settings-content" data-settings-tab="${id}">
-          <span>${tx(label)}${id === 'experimental' ? ' <small id="experimental-count"></small>' : ''}</span>
-          <b id="changed-${id}"></b>
-        </button>`).join('')}
+      <aside class="goal-nav">
+        <div class="search-wrap">
+          <span class="search-icon">${icons.search}</span>
+          <input type="text" class="input" id="setting-search" value="${esc(state.search)}"
+            placeholder="${tx('Search settings…')}" autocomplete="off" spellcheck="false"
+            aria-label="${tx('Search settings')}" aria-keyshortcuts="/ Control+k">
+          <kbd aria-hidden="true">/</kbd>
+          <button type="button" class="search-clear" id="search-clear" data-action="clear-search" aria-label="${tx('Clear search')}">${icons.close}</button>
+        </div>
+        <div class="settings-sections" role="tablist" aria-orientation="vertical" aria-label="${tx('Settings categories')}">
+          ${settingsTabs.map(({ id, label }) => `${id === 'vannum' ? '<hr class="goal-rule">' : ''}<button type="button" role="tab" id="category-${id}" class="goal"
+            aria-controls="settings-content" data-settings-tab="${id}">
+            <span class="goal-ic" aria-hidden="true">${GOAL_ICON[id] ?? ''}</span>
+            <span class="goal-name">${tx(label)}${id === 'experimental' ? ' <small id="experimental-count"></small>' : ''}</span>
+            <span class="goal-state">${esc(GOAL_SUB[id] ?? '')}<b id="changed-${id}"></b></span>
+          </button>`).join('')}
+        </div>
+      </aside>
+      <div class="goal-main">
+        <div class="settings-tools">
+          <button type="button" class="btn sm" id="changed-filter" data-action="changed-filter" aria-pressed="${state.changedOnly}">
+            ${tx('Changed')} <b id="changed-count"></b>
+          </button>
+          <button type="button" class="btn sm ghost" id="reset-tab-btn" data-action="reset-tab"
+            title="${tx('Reset section')}" aria-label="${tx('Reset section')}">
+            ${icons.revert}<span>${tx('Reset section')}</span>
+          </button>
+          <span class="sync-pill" id="settings-sync-pill" role="status"></span>
+        </div>
+        <div class="settings-content" id="settings-content"></div>
       </div>
-      <div class="settings-content" id="settings-content"></div>
     </div>
   </div>`
 }
@@ -146,15 +152,14 @@ export function syncSettingsCounts(): void {
   el('search-clear')!.hidden = !state.search
   const reset = el<HTMLButtonElement>('reset-tab-btn')!
   reset.hidden = filtering
-  for (const id of ['foryou', 'vannum'] as const) {
-    const btn = el('category-' + id)
-    if (!btn) continue
-    const active = id === state.settingsTab
-    btn.tabIndex = active ? 0 : -1
-    btn.setAttribute('aria-selected', String(active && !filtering))
-    const badge = el('changed-' + id)!
-    const count = id === 'vannum' ? state.vannumSwitches?.filter(x => x.chosen).length ?? 0 : 0
-    badge.textContent = String(count)
+  const lab = el('category-vannum')
+  if (lab) {
+    const active = state.settingsTab === 'vannum'
+    lab.tabIndex = active ? 0 : -1
+    lab.setAttribute('aria-selected', String(active && !filtering))
+    const badge = el('changed-vannum')!
+    const count = state.vannumSwitches?.filter(x => x.chosen).length ?? 0
+    badge.textContent = t('{0} changed', count)
     badge.hidden = count === 0
     if (active) reset.hidden = true
   }
@@ -165,9 +170,8 @@ export function syncSettingsCounts(): void {
     btn.tabIndex = active ? 0 : -1
     btn.setAttribute('aria-selected', String(active && !filtering))
     const badge = el('changed-' + id)!
-    badge.textContent = String(count)
+    badge.textContent = t('{0} changed', count)
     badge.hidden = count === 0
-    badge.setAttribute('aria-label', t('{0} changed', count))
     if (id === 'experimental') el('experimental-count')!.textContent = String(keys.length)
     if (active) reset.disabled = id === 'keybinds'
       ? !state.bindingsSource || state.bindingsLoading || (!count && !state.bindingsError)
@@ -193,22 +197,6 @@ function decorateRow(row: HTMLElement, key: string): void {
     data-action="reset-setting" data-revert-key="${esc(key)}" title="${title}" aria-label="${title}">${icons.revert}</button>`)
 }
 
-/** Larp-Vannum: the impact meters and the line on what a setting means for this PC. */
-function decorateImpact(block: HTMLElement, read: ReturnType<typeof pc>): void {
-  for (const row of block.querySelectorAll<HTMLElement>('.setting-row[data-row-key]')) {
-    if (row.querySelector('.imp')) continue
-    const key = row.dataset.rowKey!
-    const badge = impactBadge(key, read)
-    if (!badge) continue
-    const labelRow = row.querySelector('.setting-label-row')
-    if (labelRow) labelRow.insertAdjacentHTML('beforeend', badge)
-    else row.querySelector('.setting-label')?.insertAdjacentHTML('afterend', badge)
-    row.querySelector('.setting-info')?.insertAdjacentHTML('beforeend', impactWhy(key, read))
-    row.classList.add('has-impact')
-    row.dataset.levelRow = row.querySelector<HTMLElement>('.imp')?.dataset.level ?? ''
-  }
-}
-
 function drawSettingsTabContent(): void {
   const host = el('settings-content')
   if (!host) return
@@ -221,25 +209,30 @@ function drawSettingsTabContent(): void {
   const fragment = document.createDocumentFragment()
   const fit = currentFit()
   const read = pc()
-  // Larp-Vannum: the ranked list and F10 > Vannum's switches are sections of their own.
-  const own = !filtering && (state.settingsTab === 'foryou' || state.settingsTab === 'vannum')
+  // Larp-Vannum: the video memory bar tops every goal page; F10 > Vannum's switches are a page of their own.
+  if (!filtering && GOAL_TABS.has(state.settingsTab)) {
+    const strip = document.createElement('div')
+    strip.innerHTML = memStrip(fit)
+    if (strip.firstElementChild) fragment.append(strip.firstElementChild)
+  }
+  const own = !filtering && state.settingsTab === 'vannum'
   if (own || (terms.length && state.vannumSwitches)) {
     const block = document.createElement('section')
     block.className = 'settings-group vannum-group'
-    block.innerHTML = (filtering ? '<h2>Vannum</h2>' : '') +
-      (state.settingsTab === 'foryou' && !filtering ? renderForYouSection() : renderVannumSection())
+    block.innerHTML = (filtering ? '<h2>Vannum lab</h2>' : '') + renderVannumSection()
     if (terms.length) {
       for (const row of block.querySelectorAll<HTMLElement>('.setting-row')) {
         if (!filterRow(row, row.dataset.rowKey!, undefined, terms, 'Vannum')) row.remove()
       }
       for (const group of block.querySelectorAll('.adv-section')) if (!group.querySelector('.setting-row')) group.remove()
       block.querySelector('.vannum-intro')?.remove()
+      block.querySelector('.lab-actions')?.remove()
     }
     for (const row of block.querySelectorAll<HTMLElement>('.setting-row')) {
       const key = row.dataset.rowKey!
       if (!key.startsWith('vannum:')) decorateRow(row, key)
     }
-    decorateImpact(block, read)
+    shapeRows(block, read)
     if (!terms.length || block.querySelector('.setting-row')) fragment.append(block)
   }
   for (const section of sections) {
@@ -248,8 +241,7 @@ function drawSettingsTabContent(): void {
     if (changed && !section.keys.some(key => changed.has(key))) continue
     const block = document.createElement('section')
     block.className = 'settings-group'
-    const meter = !filtering && section.id === 'graphics' ? renderFitBar(fit) : ''
-    block.innerHTML = meter + renderSection(section, filtering)
+    block.innerHTML = renderSection(section, filtering)
     for (const row of block.querySelectorAll<HTMLElement>('.setting-row')) {
       const key = row.dataset.rowKey ?? row.dataset.pathRow!
       // A capture replaces its key pill with the prompt. Keep the row
@@ -273,7 +265,8 @@ function drawSettingsTabContent(): void {
       }
       decorateRow(row, key)
     }
-    decorateImpact(block, read)
+    if (!filtering && GOAL_TABS.has(section.id) && read) shapeGoal(block, section.id, section.label, read)
+    else if (!['keybinds', 'game', 'folders'].includes(section.id)) shapeRows(block, read)
     if (filtering) {
       if (!block.querySelector('.setting-row')) continue
       block.querySelector('.kb-toolbar')?.remove()

@@ -2118,4 +2118,8 @@ export default {
   "Prepare shaders before benchmarking: otherwise VIrage measures shader compilation, not the game.": "Prepare os shaders antes do benchmark: caso contrário, o VIrage mede a compilação de shaders, não o jogo.",
   "Wait for shader preparation to finish.": "Aguarde o fim da preparação dos shaders.",
   "For your PC": "Para o seu PC",
+  "Smoothness": "Fluidez",
+  "Picture": "Imagem",
+  "Camera & effects": "Câmera e efeitos",
+  "Vannum lab": "Vannum lab",
 } satisfies Record<string, string>

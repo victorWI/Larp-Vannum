@@ -2318,4 +2318,8 @@ export default {
   "Prepare shaders before benchmarking: otherwise VIrage measures shader compilation, not the game.": "请先准备着色器再进行基准测试，否则 VIrage 测量的是着色器编译，而不是游戏。",
   "Wait for shader preparation to finish.": "请等待着色器准备完成。",
   "For your PC": "适合你的电脑",
+  "Smoothness": "流畅度",
+  "Picture": "画面",
+  "Camera & effects": "镜头与效果",
+  "Vannum lab": "Vannum lab",
 } satisfies Record<string, string>

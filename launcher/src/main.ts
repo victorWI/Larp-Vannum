@@ -116,11 +116,13 @@ async function runVannumButton(button: HTMLButtonElement): Promise<void> {
   }
   if (gotoSetting) {
     const section = gotoSetting.startsWith('vannum:') ? 'vannum'
-      : settingsSections(state.definitions.values()).find(s => s.keys.includes(gotoSetting))?.id ?? 'foryou'
+      : settingsSections(state.definitions.values()).find(s => s.keys.includes(gotoSetting))?.id ?? 'upscaling'
     selectSettingsSection(section as SettingsTab, selectTab)
     window.setTimeout(() => {
       const row = document.querySelector<HTMLElement>(`#settings-content [data-row-key="${CSS.escape(gotoSetting)}"]`)
       if (!row) return
+      const fold = row.closest('details')
+      if (fold) fold.open = true
       row.scrollIntoView({ block: 'center' })
       row.classList.add('is-spotlit')
       window.setTimeout(() => row.classList.remove('is-spotlit'), 2400)

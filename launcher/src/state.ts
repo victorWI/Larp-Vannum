@@ -84,7 +84,7 @@ class LauncherState {
   logFilter: LogFilter = 'all'
   autoScroll = true
   search = ''
-  settingsTab: SettingsTab = 'foryou'
+  settingsTab: SettingsTab = 'upscaling'
   changedOnly = false
   paletteOpen = false
   tokensOpen = false

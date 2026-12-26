@@ -704,7 +704,6 @@
   font-weight: 650;
 }
 
-.vannum-intro,
 .foryou-intro {
   display: flex;
   align-items: flex-start;
@@ -714,7 +713,6 @@
   line-height: 1.5;
 }
 
-.vannum-intro p,
 .foryou-intro p {
   margin: 0 0 8px;
   max-width: 76ch;

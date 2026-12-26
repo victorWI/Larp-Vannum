@@ -37,6 +37,7 @@ export function renderBackupFolder(): string {
 }
 
 const STEPS: [string, string][] = [
+  ['Back up and check two settings', 'Press “Back up saves now” on Play. In Settings, Video memory should show Texture memory at 2.4 GB and Smoothness should show Frame generation off.'],
   ['Turn on the test run', 'Use the switch here, then start the game from this launcher as usual.'],
   ['Play normally for 15 minutes', 'Drive through the city in daylight and at night. The launcher switches smooth frame pacing and the translator count by turns every few seconds and logs how even your frames were with each.'],
   ['Open the map and the phone twice', 'Wait until each has fully loaded, then close it. Late or frozen loads show up in the log.'],

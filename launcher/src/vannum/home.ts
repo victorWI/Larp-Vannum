@@ -131,7 +131,7 @@ export function renderWinsCard(): string {
   return `<section class="vcard wins-card" aria-labelledby="wins-title">
     <div class="vcard-head">
       <h2 class="vcard-title" id="wins-title">What matters most on your PC</h2>
-      <button type="button" class="link-btn" data-settings-tab="foryou">Full ranked list</button>
+      <button type="button" class="link-btn" data-settings-tab="upscaling">All settings</button>
     </div>
     <ol class="wins">${rows}</ol>
   </section>`

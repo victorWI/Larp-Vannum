@@ -1,6 +1,6 @@
 import {
   advancedEngineFields, advancedOverrideFields, dualsenseFields, gameTabLaunchFields,
-  gameTabPathKeys, graphicsTabFields, keybindGroups, postfxFields, settingsTabs, stickFields, upscalingTabFields, worldFields,
+  gameTabPathKeys, graphicsTabFields, keybindGroups, memoryFields, postfxFields, settingsTabs, stickFields, upscalingTabFields, worldFields,
 } from '../../controls'
 import type { Definition, SettingsTab } from '../../types'
 import { bindingDefaults } from './bindings'
@@ -8,11 +8,11 @@ import { bindingDefaults } from './bindings'
 export type Section = { id: SettingsTab; label: string; keys: string[] }
 
 export function settingsSections(definitions: Iterable<Definition>, overrides: readonly string[] = []): Section[] {
-  // For your PC and Vannum are drawn by src/vannum/tune.ts: the first repeats rated settings
-  // of the other sections, the second lists F10 > Vannum's switches from the game's file.
-  const sections: Record<Exclude<SettingsTab, 'foryou' | 'vannum'>, string[]> = {
+  // Vannum lab is drawn by src/vannum/tune.ts from F10 > Vannum's switches in the game's file.
+  const sections: Record<Exclude<SettingsTab, 'vannum'>, string[]> = {
     graphics: graphicsTabFields,
     upscaling: upscalingTabFields,
+    memory: memoryFields,
     quality: worldFields,
     effects: postfxFields,
     keybinds: [...Object.keys(bindingDefaults), ...keybindGroups.flatMap(group => group.actions.map(action => action.key))],
@@ -22,7 +22,7 @@ export function settingsSections(definitions: Iterable<Definition>, overrides: r
     advanced: [...advancedEngineFields, ...advancedOverrideFields, 'shaderReplace'],
     experimental: [...definitions].filter(def => def.advanced).map(def => def.key),
   }
-  return settingsTabs.filter(tab => tab.id !== 'foryou' && tab.id !== 'vannum')
+  return settingsTabs.filter(tab => tab.id !== 'vannum')
     .map(tab => ({ ...tab, keys: sections[tab.id as keyof typeof sections] }))
 }
 
