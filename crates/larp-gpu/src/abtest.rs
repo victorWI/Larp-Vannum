@@ -3,8 +3,13 @@
 //! card's times, about five seconds. One drive then says what each is worth on this card, in
 //! the same places and the same light, where two drives never are the same.
 //!
-//! 0.5.9 switches one thing: 12 threads translating the title's lists against the usual 8
-//! (`crate::list::thin::try_more`), where the processor has 16.
+//! 0.5.11 switches two things, in four turns so each is seen with and without the other:
+//! VODKA 0.9.0's smooth frame pacing (`crate::frame::set_frame_pacing`), and 12 threads
+//! translating the title's lists against the usual 8 (`crate::list::thin::try_more`), where
+//! the processor has 16. Each report also says how even its frames were ([`Spacing`]): pacing
+//! changes that, not the average.
+//!
+//! 0.5.9 switched the translators alone.
 //!
 //! Before, in 0.5.8, nothing was switched. In 0.5.7 the finer direct writes (`LARP_HEAP_DIRECT=2`)
 //! took 0.36 ms of waits for the copy queue off a frame, too little to see in the frame time,
@@ -23,6 +28,70 @@ use std::sync::{Mutex, OnceLock};
 
 /// Whether the frames of this report had more translators (`crate::list::thin::try_more`).
 static MORE_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The frame pacing the player has, read at the first report and given back while the light
+/// test runs.
+static PLAYER_PACING: OnceLock<bool> = OnceLock::new();
+/// The time from one frame's start to the next's, in microseconds, since the last report.
+static GAPS: Mutex<(Option<std::time::Instant>, Vec<u32>)> = Mutex::new((None, Vec::new()));
+
+/// Each frame's start (`crate::frame`), in a measuring run.
+pub(crate) fn frame_began() {
+    if !on() {
+        return;
+    }
+    let now = std::time::Instant::now();
+    let mut g = GAPS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(last) = g.0.replace(now) {
+        let us = now.duration_since(last).as_micros().min(u128::from(u32::MAX)) as u32;
+        if g.1.len() < 4096 {
+            g.1.push(us);
+        }
+    }
+}
+
+/// How even a report's frames were.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Spacing {
+    pub frames: usize,
+    pub mean_ms: f64,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+    pub p99_ms: f64,
+    pub max_ms: f64,
+    /// The mean change from one frame's time to the next: what is seen as uneven.
+    pub jitter_ms: f64,
+    /// Of pairs of frames, the share where a short one follows a long one or the other way
+    /// round by more than 15 percent of the median: the stutter smooth pacing is for.
+    pub zigzag: f64,
+    /// Frames over twice the median.
+    pub hitches: usize,
+}
+
+pub(crate) fn spacing(gaps: &[u32]) -> Spacing {
+    if gaps.len() < 3 {
+        return Spacing { frames: gaps.len(), ..Spacing::default() };
+    }
+    let ms: Vec<f64> = gaps.iter().map(|&us| f64::from(us) / 1000.0).collect();
+    let mut sorted = ms.clone();
+    sorted.sort_by(f64::total_cmp);
+    let at = |q: f64| sorted[((sorted.len() - 1) as f64 * q).round() as usize];
+    let median = at(0.5);
+    let deltas: Vec<f64> = ms.windows(2).map(|w| w[1] - w[0]).collect();
+    let jitter = deltas.iter().map(|d| d.abs()).sum::<f64>() / deltas.len() as f64;
+    let big = median * 0.15;
+    let flips = deltas.windows(2).filter(|d| d[0].abs() > big && d[1].abs() > big && d[0].signum() != d[1].signum()).count();
+    Spacing {
+        frames: ms.len(),
+        mean_ms: ms.iter().sum::<f64>() / ms.len() as f64,
+        p50_ms: median,
+        p95_ms: at(0.95),
+        p99_ms: at(0.99),
+        max_ms: *sorted.last().unwrap_or(&0.0),
+        jitter_ms: jitter,
+        zigzag: flips as f64 / (deltas.len() - 1).max(1) as f64,
+        hitches: ms.iter().filter(|&&m| m > 2.0 * median).count(),
+    }
+}
 /// Reports so far.
 static TURN: AtomicU32 = AtomicU32::new(0);
 /// What the settings' test has in the title now; `None` while it does not run.
@@ -94,33 +163,76 @@ pub(crate) fn finer_direct() -> bool {
     heap_level() == 2
 }
 
-/// With each report of the card's times: what the frames of it ran with, then the next turn.
+/// With each report of the card's times: what the frames of it ran with and how even they
+/// were, then the next turn.
 pub(crate) fn report() {
     if !on() {
         return;
     }
+    let player = *PLAYER_PACING.get_or_init(crate::frame::frame_pacing);
+    let gaps = std::mem::take(&mut GAPS.lock().unwrap_or_else(|e| e.into_inner()).1);
+    let s = spacing(&gaps);
     let tried = TRIED.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let turn = TURN.fetch_add(1, Relaxed);
     let testing = tried.is_some();
     let more = MORE_NOW.load(Relaxed);
+    let pacing = crate::frame::frame_pacing();
+    let card = crate::cardmem::figures();
+    let (card_used_mb, card_budget_mb) = card.map_or((0, 0), |f| (f.used >> 20, f.budget >> 20));
     match tried {
-        Some(setting) => tracing::info!(setting, "light test (F12): the frames of this report ran with"),
+        Some(setting) => tracing::info!(
+            setting,
+            frames = s.frames,
+            frame_ms = %format!("{:.2}", s.mean_ms),
+            p99_ms = %format!("{:.2}", s.p99_ms),
+            jitter_ms = %format!("{:.2}", s.jitter_ms),
+            "light test (F12): the frames of this report ran with"
+        ),
         None => tracing::info!(
-            finer_direct = finer_direct() && crate::heapfeed::direct_in_use(),
+            frame_pacing = pacing,
             more_translators = more,
+            frames = s.frames,
+            frame_ms = %format!("{:.2}", s.mean_ms),
+            p50_ms = %format!("{:.2}", s.p50_ms),
+            p95_ms = %format!("{:.2}", s.p95_ms),
+            p99_ms = %format!("{:.2}", s.p99_ms),
+            max_ms = %format!("{:.1}", s.max_ms),
+            jitter_ms = %format!("{:.2}", s.jitter_ms),
+            zigzag = %format!("{:.3}", s.zigzag),
+            hitches = s.hitches,
+            card_used_mb,
+            card_budget_mb,
             "a/b test (LARP_AB_TEST): the frames of this report ran with"
         ),
     }
-    // The next report's: by turns, and the usual while the light test runs.
-    let next = !testing && turn % 2 == 0;
-    if crate::host::host().is_some() && crate::list::try_more_translators(next) {
-        MORE_NOW.store(next, Relaxed);
+    // The next report's, in four turns (pacing every turn, translators every second turn),
+    // and as the player has it while the light test runs.
+    let next = turn + 1;
+    let (pace, more_next) = if testing { (player, false) } else { (next % 2 == 1, (next / 2) % 2 == 1) };
+    if pace != pacing {
+        crate::frame::set_frame_pacing(pace);
+    }
+    if crate::host::host().is_some() && crate::list::try_more_translators(more_next) {
+        MORE_NOW.store(more_next, Relaxed);
     }
 }
 
 #[cfg(test)]
 mod ab_test_tests {
-    use super::{asked, level};
+    use super::{asked, level, spacing};
+
+    #[test]
+    fn spacing_sees_short_long_frames_that_the_mean_hides() {
+        let even = spacing(&[25_000; 40]);
+        let zig: Vec<u32> = (0..40).map(|i| if i % 2 == 0 { 20_000 } else { 30_000 }).collect();
+        let zig = spacing(&zig);
+        assert!((even.mean_ms - zig.mean_ms).abs() < 0.01);
+        assert_eq!((even.zigzag, even.hitches), (0.0, 0));
+        assert!(zig.zigzag > 0.9 && zig.jitter_ms > 9.0, "{zig:?}");
+        let hitch = spacing(&[10_000, 10_000, 10_000, 50_000, 10_000, 10_000]);
+        assert_eq!(hitch.hitches, 1);
+        assert_eq!(spacing(&[1, 2]).frames, 2);
+    }
 
     #[test]
     fn the_direct_writes_have_three_levels() {

@@ -129,6 +129,21 @@ impl Preset {
             self.vars.push(("LARP_AB_TEST".into(), "1".into()));
         }
         self.default_var("LARP_SHADER_NAMES", &dir.join("shader-names.tsv"));
+        // 0.5.11: more of what VODKA can say, all in the one run, unless the file sets it.
+        // Late textures (one line for a read waiting over two seconds), what long frames went
+        // on, the card's memory every ten seconds, the unpacked-data cache, and streaming
+        // pressure. Lines in the log only: nothing the game does changes.
+        for (key, value) in [
+            ("LARP_TEXEVENTS_WAIT_LOG", "1"),
+            ("LARP_LOG_HITCH_DETAIL", "1"),
+            ("LARP_MEM_LOG", "1"),
+            ("LARP_INFLATE_STATS", "1"),
+            ("LARP_LOG_STREAM_PRESSURE", "1"),
+        ] {
+            if !self.vars.iter().any(|(k, _)| k == key) {
+                self.vars.push((key.into(), value.into()));
+            }
+        }
     }
 
     /// `key` as a path, unless the file sets it.
@@ -220,6 +235,8 @@ mod tests {
         p.measure(&dir);
         p.logs(&dir, true);
         assert_eq!(get(&p, "LARP_CARD_TIMES").as_deref(), Some("1"));
+        assert_eq!(get(&p, "LARP_TEXEVENTS_WAIT_LOG").as_deref(), Some("1"));
+        assert_eq!(get(&p, "LARP_AB_TEST").as_deref(), Some("1"));
         let log = PathBuf::from(get(&p, "LARP_LOG_FILE").unwrap());
         assert!(log.ends_with("logs/vannum-measure.log"));
         std::fs::write(&log, "first").unwrap();

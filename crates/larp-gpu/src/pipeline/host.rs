@@ -43,6 +43,29 @@ pub(crate) struct GraphicsState {
     depth_format: DXGI_FORMAT,
     samples: DXGI_SAMPLE_DESC,
     described: OnceLock<Box<str>>,
+    /// Larp-Vannum: the depth bias as the title gives it, and whether its depth is the
+    /// 16-bit format hosted as 24-bit ([`d16_bias`]).
+    title_bias: i32,
+    d16: bool,
+}
+
+/// The title's 16-bit depth with stencil, hosted as `D24_UNORM_S8_UINT`
+/// (`crate::resource::pc_format`).
+const D16_S8: u32 = 118;
+
+/// Larp-Vannum, from larp-more-better v0.8.1 (Beer's fix, GPL-3.0-or-later): a depth bias
+/// counts steps of the depth format. One step of the title's 16-bit depth is 256 steps of
+/// the 24-bit depth it is hosted in, so the title's bias did almost nothing and headlight
+/// shadows rippled across roads. `LARP_D16_BIAS=0` keeps the bias as the title gives it.
+fn d16_bias(bias: i32) -> i32 {
+    bias.saturating_mul(256)
+}
+
+fn d16_bias_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(std::env::var("LARP_D16_BIAS").ok().as_deref().map(str::trim), Some("0" | "off"))
+    })
 }
 
 impl Default for GraphicsState {
@@ -98,11 +121,18 @@ impl Default for GraphicsState {
                 Quality: 0,
             },
             described: OnceLock::new(),
+            title_bias: 0,
+            d16: false,
         }
     }
 }
 
 impl GraphicsState {
+    /// The rasterizer and the depth format can come in either order in a stream.
+    fn scale_bias(&mut self) {
+        self.rasterizer.DepthBias = if self.d16 && d16_bias_on() { d16_bias(self.title_bias) } else { self.title_bias };
+    }
+
     /// Whether this pipeline draws depth-tested color world geometry that is
     /// safe to compile asynchronously on background workers while skipping
     /// draws for 1–2 frames. Depth-only passes (`NumRenderTargets == 0`, e.g.
@@ -211,7 +241,11 @@ impl GraphicsState {
             match kind {
                 8 => self.blend = data.cast::<D3D12_BLEND_DESC>().read_unaligned(),
                 9 => self.sample_mask = data.cast::<u32>().read_unaligned(),
-                10 => self.rasterizer = data.cast::<D3D12_RASTERIZER_DESC>().read_unaligned(),
+                10 => {
+                    self.rasterizer = data.cast::<D3D12_RASTERIZER_DESC>().read_unaligned();
+                    self.title_bias = self.rasterizer.DepthBias;
+                    self.scale_bias();
+                }
                 11 => {
                     self.depth = data.cast::<D3D12_DEPTH_STENCIL_DESC>().read_unaligned();
                     self.depth_bounds = false;
@@ -274,6 +308,8 @@ impl GraphicsState {
                 16 => {
                     let f = data.cast::<u32>().read_unaligned();
                     self.depth_format = DXGI_FORMAT(crate::resource::pc_format(f) as i32);
+                    self.d16 = f == D16_S8;
+                    self.scale_bias();
                 }
                 17 => self.samples = data.cast::<DXGI_SAMPLE_DESC>().read_unaligned(),
                 _ => return false,
@@ -3896,5 +3932,33 @@ pub(super) mod tests {
             vis: D3D12_SHADER_VISIBILITY_ALL.0,
         };
         assert_ne!(k1, k14);
+    }
+}
+
+#[cfg(test)]
+mod d16_bias_tests {
+    use super::*;
+
+    #[test]
+    fn a_16_bit_depth_bias_is_scaled_to_the_24_bit_host_in_either_order() {
+        assert_eq!(d16_bias(2), 512);
+        assert_eq!(d16_bias(-4), -1024);
+        assert_eq!(d16_bias(i32::MAX), i32::MAX);
+        let raster = D3D12_RASTERIZER_DESC { DepthBias: -4, ..Default::default() };
+        let mut raster_sub = [0u8; 4 + std::mem::size_of::<D3D12_RASTERIZER_DESC>()];
+        // SAFETY: plain copies into byte buffers sized for them.
+        unsafe { std::ptr::copy_nonoverlapping(std::ptr::from_ref(&raster).cast::<u8>(), raster_sub.as_mut_ptr().add(4), std::mem::size_of::<D3D12_RASTERIZER_DESC>()) };
+        let mut depth_sub = [0u8; 8];
+        depth_sub[4..].copy_from_slice(&D16_S8.to_le_bytes());
+        let want = if d16_bias_on() { -1024 } else { -4 };
+        for order in [[10, 16], [16, 10]] {
+            let mut g = GraphicsState::default();
+            for kind in order {
+                let at = if kind == 10 { raster_sub.as_ptr() } else { depth_sub.as_ptr() };
+                // SAFETY: each buffer holds a whole subobject of its kind.
+                assert!(unsafe { g.read(kind, at) });
+            }
+            assert_eq!(g.rasterizer.DepthBias, want);
+        }
     }
 }

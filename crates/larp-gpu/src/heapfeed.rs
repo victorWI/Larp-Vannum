@@ -74,6 +74,7 @@ pub(crate) fn direct_wanted() -> bool {
 }
 
 /// Whether the fed heap lies in card memory the CPU maps and is written there.
+#[allow(dead_code)]
 pub(crate) fn direct_in_use() -> bool {
     direct::in_use()
 }

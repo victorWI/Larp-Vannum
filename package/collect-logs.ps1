@@ -72,6 +72,33 @@ try {
             $device = & $value 'DEVPKEY_Device_Parent'
         }
         $facts += Get-CimInstance Win32_PageFileUsage | ForEach-Object { "Page file: $($_.AllocatedBaseSize) MB" }
+        # 0.5.11: more of the PC in one go.
+        $facts += Get-CimInstance Win32_Processor | ForEach-Object { "CPU cores: $($_.NumberOfCores), threads $($_.NumberOfLogicalProcessors), max $($_.MaxClockSpeed) MHz" }
+        $sticks = @(Get-CimInstance Win32_PhysicalMemory)
+        if ($sticks) { $facts += "RAM sticks: $($sticks.Count) x $([math]::Round($sticks[0].Capacity / 1GB)) GB at $($sticks[0].ConfiguredClockSpeed) MT/s" }
+        $managed = (Get-CimInstance Win32_ComputerSystem).AutomaticManagedPagefile
+        $facts += "Page file system managed: $managed"
+        $video = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+        Get-ChildItem -LiteralPath $video -ErrorAction SilentlyContinue | ForEach-Object {
+            $q = (Get-ItemProperty -LiteralPath $_.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'
+            if ($q) { $facts += "Video memory: $([math]::Round([double]$q / 1GB, 1)) GB ($((Get-ItemProperty -LiteralPath $_.PSPath).DriverDesc))" }
+        }
+        $hags = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' -Name HwSchMode -ErrorAction SilentlyContinue).HwSchMode
+        $facts += "Hardware-accelerated GPU scheduling: $(if ($hags -eq 2) { 'on' } elseif ($hags -eq 1) { 'off' } else { 'not set' })"
+        $gameMode = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\GameBar' -Name AutoGameModeEnabled -ErrorAction SilentlyContinue).AutoGameModeEnabled
+        $facts += "Game Mode: $(if ($gameMode -eq 0) { 'off' } else { 'on' })"
+        foreach ($disk in Get-PhysicalDisk -ErrorAction SilentlyContinue) { $facts += "Disk: $($disk.FriendlyName), $($disk.MediaType), $($disk.BusType), $([math]::Round($disk.Size / 1GB)) GB" }
+        foreach ($volume in Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter }) { $facts += "Drive $($volume.DriveLetter): $([math]::Round($volume.SizeRemaining / 1GB)) GB free of $([math]::Round($volume.Size / 1GB))" }
+        $facts += "Vannum folder on drive: $((Split-Path -Qualifier $here))"
+        $cache = Join-Path $here 'cache'
+        if (Test-Path -LiteralPath $cache) {
+            foreach ($dir in Get-ChildItem -LiteralPath $cache -Directory) {
+                $bytes = (Get-ChildItem -LiteralPath $dir.FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+                $facts += "Cache $($dir.Name): $([math]::Round($bytes / 1MB)) MB"
+            }
+        }
+        $backups = Join-Path $here 'save-backups'
+        if (Test-Path -LiteralPath $backups) { $facts += "Save backups: $(@(Get-ChildItem -LiteralPath $backups -Directory).Count)" }
     } catch { $facts += "PC facts not available: $_" }
     Set-Content -LiteralPath (Join-Path $temp 'pc.txt') -Value $facts -Encoding UTF8
 

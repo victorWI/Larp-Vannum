@@ -137,6 +137,14 @@ pub const SWITCHES: &[Switch] = &[
         live: false,
     },
     Switch {
+        key: "LARP_D16_BIAS",
+        label: "Headlight shadows",
+        about: "On stops shadows rippling on roads under headlights (fix from larp-more-better). Off: as VODKA draws them.",
+        choices: ON_OFF,
+        unset: "1",
+        live: false,
+    },
+    Switch {
         key: "LARP_THIN_STREAM_YIELD",
         label: "Calmer streaming",
         about: "Smoother when driving fast, for a few percent less fps.",

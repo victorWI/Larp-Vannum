@@ -22,7 +22,11 @@ NAMES = {
     "heap_direct": "direct writes",
     "spread_updates": "spread updates",
     "more_translators": "12 list translators (against 8)",
+    "frame_pacing": "smooth frame pacing",
 }
+NUM = re.compile(r"\b(p95_ms|p99_ms|jitter_ms|zigzag|hitches|max_ms)=([\d.]+)")
+# How even the frames were, from 0.5.11 on (none before).
+SPACING = ("jitter_ms", "zigzag", "p99_ms", "hitches")
 TRIED = re.compile(r'(?:settings|light) test \(F12\): the frames.*?setting="([^"]+)"')
 CARD = re.compile(r"the card's time by what ran .*?graphics queue ([\d.]+) ms")
 ENTRY = re.compile(r"([^;]+?) (\d+\.\d{3}) \((\d+\.\d), (\d+\.\d{3})\)(?:; |$)")
@@ -36,7 +40,7 @@ GROUPS = {
 
 
 def read(path):
-    rows, frame, state = [], None, None
+    rows, frame, state, spacing = [], None, None, {}
     names = ["", ""]
     for line in open(path, encoding="utf-8", errors="replace"):
         line = re.sub(r"\x1b\[[0-9;]*m", "", line)
@@ -44,18 +48,19 @@ def read(path):
             pairs = PAIR.findall(m[1])
             names = [NAMES.get(k, k) for k, _ in pairs]
             state = tuple(v == "true" for _, v in pairs)
+            spacing = {k: float(v) for k, v in NUM.findall(m[1])}
         elif m := TRIED.search(line):
             state = m[1]
         elif m := CARD.search(line):
             row = None  # a menu or a loading screen: no neighbour across it
             if state is not None and frame and frame[1] > 2000 and frame[0] < 250:
-                row = {"state": state, "frame": frame[0], "draws": frame[1], "card work": float(m[1])}
+                row = {"state": state, "frame": frame[0], "draws": frame[1], "card work": float(m[1]), **spacing}
                 body = line.split("longest stretch in ms): ", 1)[1].split("; the draws of all")[0]
                 row["work"] = {n.strip(): float(ms) for n, ms, _, _ in ENTRY.findall(body)}
                 for name, pattern in GROUPS.items():
                     row[name] = sum(ms for n, ms in row["work"].items() if re.search(pattern, n))
             rows.append(row)
-            state = None
+            state, spacing = None, {}
         elif m := FRAME.search(line):
             frame = (float(m[2]), int(m[3]))
     return rows, names
@@ -102,8 +107,9 @@ def ab(rows, names):
         if not any(r["state"][which] for r in good):
             print(f"{name}: never on (direct writes need a newer Windows 11 and Smart Access Memory)\n")
             continue
-        print(f"{name} on, against off (ms a frame, below 0 is better):")
-        for key in ("frame", "card work", *GROUPS):
+        print(f"{name} on, against off (ms a frame or counts, below 0 is better):")
+        keys = ("frame", *[k for k in SPACING if all(k in r for r in good)], "card work", *GROUPS)
+        for key in keys:
             if found := worth(rows, key, which):
                 change, spread, n = found
                 sure = "" if abs(change) > spread else "   (within the noise)"
