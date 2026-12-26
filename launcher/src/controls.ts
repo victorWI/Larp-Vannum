@@ -341,10 +341,12 @@ export const launchFields: LaunchFieldMeta[] = [
 ]
 
 export const settingsTabs: { id: SettingsTab; label: string }[] = [
+  { id: 'foryou', label: 'For your PC' },
+  { id: 'upscaling', label: 'Performance' },
   { id: 'graphics', label: 'Display' },
-  { id: 'upscaling', label: 'Upscaling & Frame Gen' },
   { id: 'quality', label: 'Quality & World' },
   { id: 'effects', label: 'Effects & Camera' },
+  { id: 'vannum', label: 'Vannum' },
   { id: 'keybinds', label: 'Mouse & Keyboard' },
   { id: 'controller', label: 'Controller' },
   { id: 'game', label: 'Game & Launcher' },
@@ -468,7 +470,6 @@ export const keybindGroups: KeybindGroupMeta[] = [
 
 /** Display settings, including the in-game overlay. */
 export const graphicsTabFields: string[] = [
-  'console',
   'display_mode',
   'hdr',
   'hdr_peak_brightness',
@@ -479,11 +480,11 @@ export const graphicsTabFields: string[] = [
   'ultrawide',
   'allowTearing',
   'vsync',
-  'frame_rate',
   'gamma',
   'perfOverlay',
   'panel_scale',
   'perf_alerts',
+  'panel_key',
   'hidePipelineBanner',
 ]
 
@@ -509,20 +510,34 @@ export const postfxFields: string[] = [
   'aim_vignette',
   'dark_edges',
   'heat_haze',
+  'color_filter',
   'first_person',
   'first_person_fov',
 ]
 
 /** World detail & population: lower to cut CPU load in the city (applied live). */
-export const worldFields: string[] = ['texture_detail', 'draw_scale', 'crowd_density', 'traffic_density']
+export const worldFields: string[] = [
+  'texture_detail', 'texture_sharpness', 'anisotropic_filtering', 'full_reflections', 'draw_scale', 'crowd_density', 'traffic_density',
+]
 
 /** Dedicated Upscaling & Frame Gen tab fields. */
 export const upscalingTabFields: string[] = [
+  'console',
+  'frame_rate',
+  'frame_pacing',
   'upscaler',
   'upscaler_mode',
   'ray_reconstruction',
   'neural_rendering',
   'neural_rendering_scale',
+  'neural_rendering_passes',
+  'neural_rendering_style',
+  'neural_rendering_strength',
+  'neural_rendering_detail',
+  'neural_rendering_local_tone',
+  'neural_rendering_skin_detail',
+  'neural_rendering_auto_mask',
+  'neural_rendering_preset',
   'upscaler_sharpening',
   'frame_generation',
   'frame_generator',

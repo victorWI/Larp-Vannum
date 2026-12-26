@@ -1,6 +1,7 @@
 // Browser preview of the launcher with a fake backend. Not shipped: `vite preview/`.
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import defs from './defs.json'
+import switches from './switches.json'
 
 const launch = {
   console: 'series-x', resolution: '1920x1080', skipIntro: true, streamBudget: null, cardBudget: null, keptMipsMb: null,
@@ -56,6 +57,8 @@ mockIPC((cmd, args: any) => {
     case 'find_saves': return []
     case 'list_save_backups': return []
     case 'load_bindings': return null
+    case 'vannum_switches': return switches
+    case 'set_vannum_switch': { const s = (switches as any[]).find(x => x.key === args.key); s.value = args.value; s.chosen = true; return switches }
     case 'measure_state': return measuring
     case 'set_measure': measuring = args.on; return measuring
     case 'list_extra_backups': return extra

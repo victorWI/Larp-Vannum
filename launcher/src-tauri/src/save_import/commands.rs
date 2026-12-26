@@ -116,3 +116,46 @@ pub(crate) async fn open_saves_folder(data_dir: PathBuf, backup_id: Option<Strin
     })
     .await
 }
+
+// Larp-Vannum: backups in a folder of the player's own (`extra`).
+
+#[tauri::command]
+pub(crate) async fn list_extra_backups(state: State<'_, Launcher>) -> Reply<Vec<extra::ExtraBackup>> {
+    let base = state.base.clone();
+    read(move || extra::list(&base)).await
+}
+
+#[tauri::command]
+pub(crate) async fn backup_saves_extra(state: State<'_, Launcher>, data_dir: PathBuf) -> Reply<extra::ExtraBackup> {
+    let base = state.base.clone();
+    change(state, SAVE_BUSY, move || extra::make(&base, &title(&data_dir)?)).await
+}
+
+#[tauri::command]
+pub(crate) async fn restore_extra_backup(
+    state: State<'_, Launcher>,
+    data_dir: PathBuf,
+    name: String,
+) -> Reply<Option<String>> {
+    let base = state.base.clone();
+    change(state, SAVE_BUSY, move || extra::restore(&base, &title(&data_dir)?, &name)).await
+}
+
+#[tauri::command]
+pub(crate) async fn open_extra_backups(state: State<'_, Launcher>, name: Option<String>) -> Reply<()> {
+    let base = state.base.clone();
+    read(move || {
+        let root = extra::folder(&base)?;
+        let path = match name {
+            Some(name) => extra::list(&base)?
+                .into_iter()
+                .find(|b| b.name() == name)
+                .context("That backup is no longer there")?
+                .path()
+                .to_owned(),
+            None => root,
+        };
+        crate::open_directory(&path)
+    })
+    .await
+}

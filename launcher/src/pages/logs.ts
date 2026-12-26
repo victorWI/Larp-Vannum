@@ -1,3 +1,4 @@
+import { renderTestPanel } from '../vannum/panels'
 import { copyDiagnostics, reportIssue, type DiagnosticLogLine, type DiagnosticStatus } from '../api/diagnostics'
 import { backendText } from '../backend-text'
 import { defaultUpscalerMode, icons, launchFields } from '../controls'
@@ -183,7 +184,7 @@ function renderLogActions(): string {
 }
 
 function renderLogs(): string {
-  return `
+  return `${renderTestPanel()}
     <div class="console-shell">
       <div class="console-toolbar">
         ${renderChoices('log-filter', 'logs', 'Log filter', state.logFilter,

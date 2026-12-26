@@ -1,5 +1,12 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.11 beta**: one test session that tells us much more, a new launcher, and VODKA 0.9.0.
+  - **VODKA 0.9.0** underneath: smoother frame times, fewer driving freezes (its packed-data cache is now off unless asked for), and many fixes. The first start builds the shaders again.
+  - **New launcher layout**: Play shows your graphics card, video memory, processor and RAM, which one most likely holds you back, and the settings that matter most on them. Every setting has a label: **Big for your PC**, **Noticeable**, **Small** or **No speed effect**, with small meters for speed, video memory and looks. Settings → **For your PC** lists them all from big to small. **Vannum** in Settings has the same switches as F10 > Vannum.
+  - **Save backups**: "Back up saves now" (Play or Saves) copies your saves into a `save-backups` folder beside the launcher, named by date. The launcher never deletes these. Restoring one first makes an automatic backup of what it replaces.
+  - **Test run** (Logs page): one switch turns measuring on, six steps say what to do, and **Collect logs** makes the zip. One session now logs: how even the frames are with smooth frame pacing on and off and with 8 or 12 translators, the card's time per program, video memory every ten seconds, late textures, causes of long frames, the disk cache, and your PC's parts and Windows settings.
+  - **Headlight shadows**: fixed broken shadows from car headlights, taken from larp-more-better (F10 > Vannum > Headlight shadows).
+  - Set Texture memory back to 2.4 GB if you raised it.
 - **New in 0.5.10 beta**: Vannum now runs on **VODKA 0.8.1** instead of 0.7.7. All of our changes and F10 switches are still there.
   - **What VODKA 0.8.1 adds**: the processor does less work for every draw. Busy streets are where our city lag comes from, so that is where it should help. Copies and depth buffers take less video memory. It also fixes black ground on Radeon cards, distant street lamps and black squares in the sun. VODKA calls the gain small, and it has not been measured on this PC yet.
   - **F10 and F9** have VODKA's new look. **Vannum** is now a tab of the new menu. Every change saves at once, and "Reset" needs a second press. The shader loading bar is VODKA's new one.

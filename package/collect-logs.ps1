@@ -104,6 +104,8 @@ try {
 
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
     Compress-Archive -Path (Join-Path $temp '*') -DestinationPath $zip
+    # The launcher's "Collect logs" button reads this line.
+    Write-Output "ZIP=$zip"
     if ($found) { Write-Host "Done: vannum-logs.zip is on your desktop. Put it in the chat." }
     else { Write-Host "No game logs yet. Play first, then run this again." }
 } finally { Remove-Item -LiteralPath $temp -Recurse -Force }

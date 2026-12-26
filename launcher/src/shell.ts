@@ -690,40 +690,37 @@ async function syncWindowMaxState(): Promise<void> {
 function mountShell(): void {
   state.tab = normalizeTab(state.tab)
   app.innerHTML = `
-    <div class="app-frame" id="app-frame">
-      <div class="titlebar" data-tauri-drag-region>
-        <div class="win-controls" role="group" aria-label="${tx('Window controls')}">
-          <button type="button" class="win-btn" data-action="win-min" title="${tx('Minimize')}" aria-label="${tx('Minimize window')}">${icons.winMin}</button>
-          <button type="button" class="win-btn" id="win-max-btn" data-action="win-max" title="${tx('Maximize')}" aria-label="${tx('Maximize window')}">${icons.winMax}</button>
-          <button type="button" class="win-btn close" data-action="win-close" title="${tx('Close')}" aria-label="${tx('Close window')}">${icons.winClose}</button>
+    <div class="app-frame vx-frame" id="app-frame">
+      <header class="vx-top" data-tauri-drag-region>
+        <div class="wordmark" data-tauri-drag-region aria-label="Larp-Vannum, built on VODKA">
+          ${mark('rail', 'wordmark-mark')}
+          <span class="wordmark-name" data-tauri-drag-region>Vannum</span>
         </div>
-      </div>
+        <nav class="vx-nav rail-nav" role="tablist" aria-orientation="horizontal" aria-label="${tx('Primary views')}">
+          ${Object.entries(pages).map(
+            ([id, item]) => `
+            <button type="button" class="nav-item" id="tab-${id}" role="tab"
+              data-tab="${id}" title="${tx(item.label)}" aria-controls="pane" aria-selected="${id === state.tab}">
+              ${item.icon}
+              <span class="nav-label">${tx(item.label)}</span>
+              <span class="nav-meta">
+                ${id === 'System' ? '<span class="nav-pill" id="nav-badge-system" aria-hidden="true" hidden>0</span>' : ''}
+                ${id === 'Logs' ? '<span class="dot live" id="nav-dot-console" hidden></span>' : ''}
+              </span>
+            </button>`,
+          ).join('')}
+        </nav>
+        <div class="vx-top-end" data-tauri-drag-region>
+          <div class="rail-footer">${updateMenu()}</div>
+          <div class="win-controls" role="group" aria-label="${tx('Window controls')}">
+            <button type="button" class="win-btn" data-action="win-min" title="${tx('Minimize')}" aria-label="${tx('Minimize window')}">${icons.winMin}</button>
+            <button type="button" class="win-btn" id="win-max-btn" data-action="win-max" title="${tx('Maximize')}" aria-label="${tx('Maximize window')}">${icons.winMax}</button>
+            <button type="button" class="win-btn close" data-action="win-close" title="${tx('Close')}" aria-label="${tx('Close window')}">${icons.winClose}</button>
+          </div>
+        </div>
+      </header>
 
       <div class="shell">
-        <aside class="rail" aria-label="${tx('Launcher navigation')}">
-          <div class="wordmark" data-tauri-drag-region aria-label="Larp-Vannum, built on VODKA">
-            ${mark('rail', 'wordmark-mark')}
-            <span class="wordmark-name" data-tauri-drag-region>Vannum</span>
-          </div>
-          <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
-            ${Object.entries(pages).map(
-              ([id, item]) => `
-              <button type="button" class="nav-item" id="tab-${id}" role="tab"
-                data-tab="${id}" title="${tx(item.label)}" aria-controls="pane" aria-selected="${id === state.tab}">
-                ${item.icon}
-                <span class="nav-label">${tx(item.label)}</span>
-                <span class="nav-meta">
-                  ${id === 'System' ? '<span class="nav-pill" id="nav-badge-system" aria-hidden="true" hidden>0</span>' : ''}
-                  ${id === 'Logs' ? '<span class="dot live" id="nav-dot-console" hidden></span>' : ''}
-                </span>
-              </button>`,
-            ).join('')}
-          </nav>
-          <div class="rail-footer">
-            ${updateMenu()}
-          </div>
-        </aside>
-
         <div class="workspace">
           <main class="canvas" id="canvas">
             <div class="canvas-inner">

@@ -28,6 +28,7 @@ async function open(startupStatus, duringLoad = []) {
     renderPane() { mounted = true }, syncWindowMaxState() {}, drawUpdateUi() {},
     refreshReady() {}, refreshSettings() {}, refreshBindings() {}, refreshSetup() {},
     async detectHardware() {}, resetLiveMetrics() {},
+    async loadSystem() {}, async loadMeasuring() {}, async loadExtraBackups() {}, async loadVannumSwitches() {}, drawSettingsTabContent() {},
     setNotice(text, error, actions) { notices.push({ text, error, actions }) },
     updateChrome() {
       assert.ok(mounted && listeners.has('update-progress'))

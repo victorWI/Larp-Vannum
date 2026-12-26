@@ -30,6 +30,7 @@ import { esc } from '../ui'
 import { type Page, views } from '../views'
 import { renderFitHint } from '../vram-fit'
 import { firstRunSubtitle, renderFirstRunSetup, showFirstRun, updateFirstRunActions } from './first-run'
+import { renderBackupCard, renderPcCard, renderTestCard, renderWinsCard } from '../vannum/home'
 
 function resetLiveMetrics(kind: ProcessKind): void {
   state.telemetry = { startedAt: Date.now(), fps: null, frameMs: null }
@@ -280,7 +281,34 @@ function renderPlay(): string {
         </dl>
       </div>
 
-      <section class="quick-card" aria-label="${tx('Settings profile')}">
+      ${!setup ? `<div class="home-grid">
+        <div class="home-main">
+          ${renderPcCard()}
+          ${renderWinsCard()}
+          <section class="quick-card vcard" aria-label="${tx('Quick graphics settings')}">
+            <div class="section-head">
+              <h2 class="section-title">${tx('Graphics')}</h2>
+              <span id="settings-sync-pill" class="sync-pill" role="status" hidden></span>
+              <button type="button" class="link-btn" data-jump-settings="graphics">
+                <span>${tx('All settings')}</span>${icons.arrowRight}
+              </button>
+            </div>
+            <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
+          </section>
+        </div>
+        <aside class="home-side">
+          <section class="quick-card vcard" aria-label="${tx('Settings profile')}">
+            <div class="section-head">
+              <label class="section-title" for="play-profile">${tx('Settings profile')}</label>
+              <button type="button" class="link-btn" data-action="manage-profiles">${tx('Manage profiles')}${icons.arrowRight}</button>
+            </div>
+            <small class="quick-hint">${tx('Choose the settings to use next time you play.')}</small>
+            <div class="quick-pair">${renderProfileSelect('play-profile')}</div>
+          </section>
+          ${renderBackupCard()}
+          ${renderTestCard()}
+        </aside>
+      </div>` : `<section class="quick-card" aria-label="${tx('Settings profile')}">
         <div class="section-head">
           <label class="section-title" for="play-profile">${tx('Settings profile')}</label>
           <button type="button" class="link-btn" data-action="manage-profiles">${tx('Manage profiles')}${icons.arrowRight}</button>
@@ -289,18 +317,7 @@ function renderPlay(): string {
           <small class="quick-copy quick-hint">${tx('Choose the settings to use next time you play.')}</small>
           <div class="quick-pair">${renderProfileSelect('play-profile')}</div>
         </div>
-      </section>
-
-      ${!setup ? `<section class="quick-card" aria-label="${tx('Quick graphics settings')}">
-        <div class="section-head">
-          <h2 class="section-title">${tx('Graphics')}</h2>
-          <span id="settings-sync-pill" class="sync-pill" role="status" hidden></span>
-          <button type="button" class="link-btn" data-jump-settings="graphics">
-            <span>${tx('All settings')}</span>${icons.arrowRight}
-          </button>
-        </div>
-        <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
-      </section>` : ''}
+      </section>`}
     </div>`
 }
 

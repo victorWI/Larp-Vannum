@@ -27,6 +27,10 @@ import { esc, renderChoices, renderSwitch } from './ui'
 
 const TITLE_CASE: Values = {
   default: 'Auto',
+  pageup: 'Page Up',
+  pagedown: 'Page Down',
+  scrolllock: 'Scroll Lock',
+  printscreen: 'Print Screen',
   borderless: 'Borderless',
   windowed: 'Windowed',
   dlss: 'DLSS',
@@ -53,6 +57,13 @@ const TITLE_CASE: Values = {
   high: 'High',
   ultra: 'Ultra',
   full: 'Full',
+  '1x': '1×',
+  '1 level down': 'Half',
+  '2 levels down': 'Quarter',
+  natural: 'Natural',
+  standard: 'Standard',
+  cinematic: 'Cinematic',
+  auto: 'Auto',
 }
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T | null {

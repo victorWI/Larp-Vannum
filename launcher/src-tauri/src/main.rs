@@ -19,6 +19,7 @@ mod save_import;
 mod settings;
 mod shortcut;
 mod updater;
+mod vannum;
 mod window_state;
 
 #[cfg(test)]
@@ -771,6 +772,18 @@ fn main() {
             save_import::commands::list_save_backups,
             save_import::commands::backup_saves,
             save_import::commands::restore_saves,
+            save_import::commands::list_extra_backups,
+            save_import::commands::backup_saves_extra,
+            save_import::commands::restore_extra_backup,
+            save_import::commands::open_extra_backups,
+            vannum::system_profile,
+            vannum::measure_state,
+            vannum::set_measure,
+            vannum::collect_logs,
+            vannum::open_containing,
+            vannum::vannum_switches,
+            vannum::set_vannum_switch,
+            vannum::reset_vannum_switches,
             save_import::commands::preview_save_import,
             save_import::commands::import_save_slots,
             save_import::commands::open_saves_folder,

@@ -27,7 +27,7 @@ pub(crate) use sources::{SaveSource, find_saves};
 include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
 
 pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
-// The pack our build compiles from VODKA 0.8.1's shaders (Larp-Vannum 0.5.10). Pin one digest over
+// The pack our build compiles from VODKA 0.9.0's shaders (Larp-Vannum 0.5.11). Pin one digest over
 // the sorted release manifest (name, NUL, binary SHA-256), including the
 // the sorted release manifest (name, NUL, binary SHA-256), including the
 // guarded variant. Regenerate with bundled_shader_fingerprint when shipping

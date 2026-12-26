@@ -18,6 +18,9 @@ import { settingsSections } from './settings/sections'
 import { filterRow, highlighted, searchTerms } from './settings/search'
 import { changedSettings } from './settings/defaults'
 import './settings/settings.css'
+import { impactBadge, impactWhy } from '../vannum/impact'
+import { pc } from '../vannum/store'
+import { renderForYouSection, renderVannumSection } from '../vannum/tune'
 
 export { applyBestPreset } from './settings/presets'
 export { resetActiveSettingsTab, resetSetting } from './settings/defaults'
@@ -143,6 +146,18 @@ export function syncSettingsCounts(): void {
   el('search-clear')!.hidden = !state.search
   const reset = el<HTMLButtonElement>('reset-tab-btn')!
   reset.hidden = filtering
+  for (const id of ['foryou', 'vannum'] as const) {
+    const btn = el('category-' + id)
+    if (!btn) continue
+    const active = id === state.settingsTab
+    btn.tabIndex = active ? 0 : -1
+    btn.setAttribute('aria-selected', String(active && !filtering))
+    const badge = el('changed-' + id)!
+    const count = id === 'vannum' ? state.vannumSwitches?.filter(x => x.chosen).length ?? 0 : 0
+    badge.textContent = String(count)
+    badge.hidden = count === 0
+    if (active) reset.hidden = true
+  }
   for (const { id, keys } of sections) {
     const btn = el('category-' + id)!
     const count = keys.filter(key => changed.has(key)).length
@@ -178,6 +193,22 @@ function decorateRow(row: HTMLElement, key: string): void {
     data-action="reset-setting" data-revert-key="${esc(key)}" title="${title}" aria-label="${title}">${icons.revert}</button>`)
 }
 
+/** Larp-Vannum: the impact meters and the line on what a setting means for this PC. */
+function decorateImpact(block: HTMLElement, read: ReturnType<typeof pc>): void {
+  for (const row of block.querySelectorAll<HTMLElement>('.setting-row[data-row-key]')) {
+    if (row.querySelector('.imp')) continue
+    const key = row.dataset.rowKey!
+    const badge = impactBadge(key, read)
+    if (!badge) continue
+    const labelRow = row.querySelector('.setting-label-row')
+    if (labelRow) labelRow.insertAdjacentHTML('beforeend', badge)
+    else row.querySelector('.setting-label')?.insertAdjacentHTML('afterend', badge)
+    row.querySelector('.setting-info')?.insertAdjacentHTML('beforeend', impactWhy(key, read))
+    row.classList.add('has-impact')
+    row.dataset.levelRow = row.querySelector<HTMLElement>('.imp')?.dataset.level ?? ''
+  }
+}
+
 function drawSettingsTabContent(): void {
   const host = el('settings-content')
   if (!host) return
@@ -189,7 +220,30 @@ function drawSettingsTabContent(): void {
   const changed = state.changedOnly ? changedSettings(sections) : undefined
   const fragment = document.createDocumentFragment()
   const fit = currentFit()
+  const read = pc()
+  // Larp-Vannum: the ranked list and F10 > Vannum's switches are sections of their own.
+  const own = !filtering && (state.settingsTab === 'foryou' || state.settingsTab === 'vannum')
+  if (own || (terms.length && state.vannumSwitches)) {
+    const block = document.createElement('section')
+    block.className = 'settings-group vannum-group'
+    block.innerHTML = (filtering ? '<h2>Vannum</h2>' : '') +
+      (state.settingsTab === 'foryou' && !filtering ? renderForYouSection() : renderVannumSection())
+    if (terms.length) {
+      for (const row of block.querySelectorAll<HTMLElement>('.setting-row')) {
+        if (!filterRow(row, row.dataset.rowKey!, undefined, terms, 'Vannum')) row.remove()
+      }
+      for (const group of block.querySelectorAll('.adv-section')) if (!group.querySelector('.setting-row')) group.remove()
+      block.querySelector('.vannum-intro')?.remove()
+    }
+    for (const row of block.querySelectorAll<HTMLElement>('.setting-row')) {
+      const key = row.dataset.rowKey!
+      if (!key.startsWith('vannum:')) decorateRow(row, key)
+    }
+    decorateImpact(block, read)
+    if (!terms.length || block.querySelector('.setting-row')) fragment.append(block)
+  }
   for (const section of sections) {
+    if (own) break
     if (!filtering && section.id !== state.settingsTab) continue
     if (changed && !section.keys.some(key => changed.has(key))) continue
     const block = document.createElement('section')
@@ -219,6 +273,7 @@ function drawSettingsTabContent(): void {
       }
       decorateRow(row, key)
     }
+    decorateImpact(block, read)
     if (filtering) {
       if (!block.querySelector('.setting-row')) continue
       block.querySelector('.kb-toolbar')?.remove()

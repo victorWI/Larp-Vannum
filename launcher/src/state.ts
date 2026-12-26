@@ -2,6 +2,8 @@ import type { DiagnosticStatus } from './api/diagnostics'
 import type { CurrentSaves, SaveBackup } from './api/saves'
 import { type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
+import type { ExtraBackup, VannumSwitch } from './vannum/store-types'
+import type { SystemProfile } from './vannum/pc'
 import {
   type Bindings,
   type BindingsPayload,
@@ -82,7 +84,7 @@ class LauncherState {
   logFilter: LogFilter = 'all'
   autoScroll = true
   search = ''
-  settingsTab: SettingsTab = 'graphics'
+  settingsTab: SettingsTab = 'foryou'
   changedOnly = false
   paletteOpen = false
   tokensOpen = false
@@ -123,6 +125,16 @@ class LauncherState {
   savesExtra: string | null = null
   saveSourcesRequest = 0
   saveSourcesNotice: LauncherState['notice']
+  // Larp-Vannum (src/vannum): the PC the advice is for, the test run, the backup folder and
+  // F10 > Vannum's switches.
+  system: SystemProfile | undefined
+  measuring: boolean | undefined
+  extraBackups: ExtraBackup[] | undefined
+  extraBusy = false
+  logsZip = ''
+  logsBusy = false
+  vannumSwitches: VannumSwitch[] | undefined
+  vannumError: string | undefined
 }
 
 const state = new LauncherState()

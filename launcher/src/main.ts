@@ -98,6 +98,56 @@ import './theme.css'
 import './style.css'
 import './shell.css'
 import './vannum.css'
+import './vannum/vannum-ui.css'
+import { settingsSections } from './pages/settings/sections'
+import {
+  backupNow, collectLogs, loadExtraBackups, loadMeasuring, loadSystem, loadVannumSwitches, openExtra, openLogsZip,
+  resetVannumSwitches, restoreExtra, setMeasuring, setVannumSwitch,
+} from './vannum/store'
+
+// Larp-Vannum's buttons (src/vannum): backups, the test run, F10 > Vannum's switches and
+// jumps from Home to a setting.
+async function runVannumButton(button: HTMLButtonElement): Promise<void> {
+  const { vannum, vannumKey, vannumValue, gotoSetting, name } = button.dataset
+  if (vannumKey && vannumValue !== undefined) {
+    await setVannumSwitch(vannumKey, vannumValue)
+    refreshSettingsViewPreservingFocus()
+    return
+  }
+  if (gotoSetting) {
+    const section = gotoSetting.startsWith('vannum:') ? 'vannum'
+      : settingsSections(state.definitions.values()).find(s => s.keys.includes(gotoSetting))?.id ?? 'foryou'
+    selectSettingsSection(section as SettingsTab, selectTab)
+    window.setTimeout(() => {
+      const row = document.querySelector<HTMLElement>(`#settings-content [data-row-key="${CSS.escape(gotoSetting)}"]`)
+      if (!row) return
+      row.scrollIntoView({ block: 'center' })
+      row.classList.add('is-spotlit')
+      window.setTimeout(() => row.classList.remove('is-spotlit'), 2400)
+    }, 60)
+    return
+  }
+  switch (vannum) {
+    case 'backup-now': await backupNow(); break
+    case 'open-backups': await openExtra(); break
+    case 'open-backup': await openExtra(name); break
+    case 'restore-backup': if (name) { await restoreExtra(name); await refreshSaveSources() } break
+    case 'measure-toggle': await setMeasuring(!state.measuring); renderPane(); break
+    case 'collect-logs': await collectLogs(); break
+    case 'open-zip': await openLogsZip(); break
+    case 'reset-switches': await resetVannumSwitches(); refreshSettingsViewPreservingFocus(); break
+  }
+}
+
+async function refreshVannumFor(tab: string): Promise<void> {
+  if (tab === 'Saves' || tab === 'Play') await loadExtraBackups()
+  if (tab === 'Logs' || tab === 'Play') await loadMeasuring()
+  if (tab === 'Settings' || tab === 'Play') await loadVannumSwitches()
+  if (state.tab === tab) {
+    if (tab === 'Settings') drawSettingsTabContent()
+    else renderPane()
+  }
+}
 
 function wireEvents(): void {
   app.addEventListener('click', async event => {
@@ -115,6 +165,10 @@ function wireEvents(): void {
     if (!button || (state.updateInstalling && !button.closest('.win-controls'))) return
 
     try {
+      if (button.dataset.vannum || button.dataset.vannumKey || button.dataset.gotoSetting) {
+        await runVannumButton(button)
+        return
+      }
       if (button.dataset.runnerAction) {
         await runRunnerAction(button.dataset.runnerAction)
       } else if (button.dataset.uiScale) {
@@ -143,6 +197,7 @@ function wireEvents(): void {
       } else if (button.dataset.tab) {
         state.capturingBind = null
         selectTab(button.dataset.tab, button.getAttribute('role') !== 'tab')
+        void refreshVannumFor(state.tab)
       } else if (button.dataset.onboard) {
         await runFirstRunAction(button, pickPath, launchProcess)
       } else if (button.dataset.shortcut) {
@@ -568,6 +623,9 @@ async function main(): Promise<void> {
   void refreshSetup()
 
   void detectHardware().catch(error => setNotice(error, true))
+  void Promise.all([loadSystem(), loadMeasuring(), loadExtraBackups(), loadVannumSwitches()])
+    .then(() => (state.tab === 'Settings' ? drawSettingsTabContent() : renderPane()))
+    .catch(() => undefined)
 }
 
 async function detectHardware(): Promise<void> {

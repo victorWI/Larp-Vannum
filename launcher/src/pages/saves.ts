@@ -1,3 +1,4 @@
+import { renderBackupFolder } from '../vannum/panels'
 import {
   backupSaves, currentSaves, findSaves, importSaves, listSaveBackups,
   openSavesFolder, previewSaveImport, restoreSaves, type ImportResult, type SaveBackup,
@@ -189,7 +190,7 @@ function renderSaves(): string {
 }
 
 const savesPage: Page = {
-  render: () => `<div class="runtimes-stack saves-page">${renderSaves()}</div>`,
+  render: () => `<div class="runtimes-stack saves-page">${renderBackupFolder()}${renderSaves()}</div>`,
   restoreFocus: true,
   mounted() {
     if (document.activeElement?.id === 'saves-heading') document.activeElement.scrollIntoView({ block: 'start' })
