@@ -32,7 +32,7 @@ pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 // the sorted release manifest (name, NUL, binary SHA-256), including the
 // guarded variant. Regenerate with bundled_shader_fingerprint when shipping
 // changed replacements. Launcher-only builds never read Cargo's DXC outputs.
-const SHADER_PACK_SHA256: &str = "a7bf83d78e3401f0bcdf73e1e8495a4c6999fb7a11979f65966ebb2c4fde5b22";
+const SHADER_PACK_SHA256: &str = "1b7624cb7e043345b04e393a2f2f4a5c2644b880ff7559318c6645b8d213f42b";
 
 /// Larp-Vannum compiles the pack itself, so its bytes are not VODKA's. `package-vannum.ps1`
 /// writes the digest of what it packs beside the folder; without one, VODKA's.
