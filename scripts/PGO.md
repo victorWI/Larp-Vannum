@@ -35,9 +35,9 @@ toolchain that builds (`rust-toolchain.toml`): a raw profile cannot be read by a
    gh release upload pgo-data --repo victorWI/Larp-Vannum profile-*.profraw
    ```
 
-4. **Release.** Every build that is not instrumented (a push to `main`, a hand-started one) merges
-   all `.profraw` assets of `pgo-data` and builds with `-PgoProfdata`. With no `pgo-data` release,
-   or no `.profraw` in it, the build is exactly as before.
+4. **Release.** A push to `main`, or a build started by hand with "full", merges all `.profraw`
+   assets of `pgo-data` and builds with `-PgoProfdata`. With no `pgo-data` release, or no
+   `.profraw` in it, the build is exactly as before. Quick builds never use a profile.
 
 ## What the build log says
 
@@ -61,15 +61,19 @@ other change between them.
 ## How the instrumented build works
 
 `build-release.ps1 -ProfileGenerate` (or `package-vannum.ps1 -ProfileGenerate`) adds
-`-C profile-generate` and the `pgo-flush` feature. `preset::count_profile` names the file
-`logs\vodka-%m.profraw` beside the executable (`%m`: every start of that build adds to one file)
-and writes it every 30 seconds, starting the counts again after each write. That is needed
-because the game ends with `ExitProcess` or `TerminateProcess`, which skip the runtime's own
-write at exit, so up to the last 30 seconds are lost. `LLVM_PROFILE_FILE` cannot be used: the
-runtime reads it before `main`. The C runtime opens the file by a narrow name: if the game log's
-"instrumented build" line says `plain_ascii=false`, the install folder has letters that may stop
-the file being written. `collect-logs.ps1` puts the files in the zip and then moves them to
-`logs\profile-sent`, so the next zip has only newer counts.
+`-C profile-generate --cfg vannum_pgo` to `RUSTFLAGS`. Not a Cargo feature: features change the
+crate's `-C metadata` and so every symbol name, and no count would fit the release. `RUSTFLAGS`
+are kept out of `-C metadata`, as the usual PGO flow (generate, then use) needs.
+
+`preset::count_profile` names the file `logs\vodka-%m.profraw` beside the executable (`%m`: every
+start of that build adds to one file; the folder by its short 8.3 name if it has letters other
+than ASCII) and writes it every 30 seconds, starting the counts again after each write. The
+game ends with `ExitProcess` or `TerminateProcess`, which skip the runtime's own write at exit,
+so `larp_hle` lifecycle calls a last write first (`on_end_write_counts`); that write keeps the
+lock, so the process never ends halfway through one (a cut-short file would refuse every later
+write). `LLVM_PROFILE_FILE` cannot be used: the runtime reads it before `main`. If no file name
+could be made, the F9 panel says "counts NOT saved". `collect-logs.ps1` first moves the files to
+`logs\profile-sent`, then zips them from there, so the next zip has only newer counts.
 
 A local build works the same way: `.\scripts\package-vannum.ps1 -ProfileGenerate`, then merge with
 `llvm-profdata merge -o vodka.profdata *.profraw` (from `rustup component add llvm-tools`) and

@@ -16,8 +16,8 @@ Merged LLVM profile for vodka.exe only. The runtime toolchain needs llvm-tools t
 .PARAMETER Toolchain
 Optional rustup toolchain for vodka.exe only (for example, stable).
 .PARAMETER ProfileGenerate
-Larp-Vannum: an instrumented vodka.exe (-C profile-generate and the pgo-flush feature) that
-writes what it runs to logs\vodka-*.profraw beside it, for -PgoProfdata later (scripts/PGO.md).
+Larp-Vannum: an instrumented vodka.exe (-C profile-generate and --cfg vannum_pgo) that writes
+what it runs to logs\vodka-*.profraw beside it, for -PgoProfdata later (scripts/PGO.md).
 .PARAMETER SkipBuild
 Packages existing builds. Both must carry a build ID of the current commit, from the same run
 of this script.
@@ -370,9 +370,9 @@ if ($SkipBuild) {
     $selector = @(if ($Toolchain) { "+$Toolchain" })
     $flags = @('-C', 'target-cpu=x86-64-v3')
     if ($PgoProfdata) { $flags += @('-C', "profile-use=$PgoProfdata") }
-    # Larp-Vannum: the feature names the counts' file and writes it while the game runs.
-    $features = @(if ($ProfileGenerate) { '--features', 'pgo-flush' })
-    if ($ProfileGenerate) { $flags += @('-C', 'profile-generate') }
+    # Larp-Vannum: the cfg names the counts' file and writes it while the game runs. Not a
+    # feature, which would change the symbol names the counts are kept under.
+    if ($ProfileGenerate) { $flags += @('-C', 'profile-generate', '--cfg', 'vannum_pgo') }
     $runtimeEnv = @{
         DXC = $dxc
         RUSTFLAGS = $flags -join ' '
@@ -396,7 +396,7 @@ if ($SkipBuild) {
         $inputs.pgoProfdata = $profileArgument
         $inputs.pgoProfdataSha256 = (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash.ToLowerInvariant()
     }
-    Invoke-Build $repo $runtimeEnv { cargo @selector build --release --locked -p larp --target $targetTriple @features }
+    Invoke-Build $repo $runtimeEnv { cargo @selector build --release --locked -p larp --target $targetTriple }
     if ($PgoProfdata -and (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash -ne $inputs.pgoProfdataSha256) {
         throw 'PGO profile changed during the runtime build.'
     }

@@ -354,6 +354,8 @@ pub extern "system" fn TerminateProcess(process: *mut c_void, code: u32) -> i32 
         super::lifecycle::drain_saves();
         super::gameinput::shutdown();
         larp_gpu::dlss::nr::clean_exit(code);
+        #[cfg(vannum_pgo)]
+        super::lifecycle::write_last_counts();
         larp_core::logging::shutdown();
     }
     host::terminate_process(process, code)

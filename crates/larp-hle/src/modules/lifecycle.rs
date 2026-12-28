@@ -327,6 +327,25 @@ pub fn wait_for_previous() {
     }
 }
 
+/// Larp-Vannum: an instrumented build's last write of its counts (`apps/larp` `preset`,
+/// scripts/PGO.md). The process ends without the profile runtime's own write at exit.
+#[cfg(vannum_pgo)]
+static LAST_COUNTS: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Sets what writes the counts before the process ends.
+#[cfg(vannum_pgo)]
+pub fn on_end_write_counts(write: fn()) {
+    let _ = LAST_COUNTS.set(write);
+}
+
+/// Writes the counts, before `ExitProcess` or `TerminateProcess`.
+#[cfg(vannum_pgo)]
+pub(crate) fn write_last_counts() {
+    if let Some(write) = LAST_COUNTS.get() {
+        write();
+    }
+}
+
 fn end() {
     // Release stiff DualSense triggers and stop pad rumble before ending.
     super::gameinput::shutdown();
@@ -345,6 +364,8 @@ fn end() {
         "title: calling {}",
         if clean { "ExitProcess" } else { "TerminateProcess" }
     );
+    #[cfg(vannum_pgo)]
+    write_last_counts();
     larp_core::logging::shutdown();
     if clean {
         // SAFETY: end this process normally so the Wine host exit handlers

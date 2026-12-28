@@ -204,16 +204,12 @@ impl Preset {
         for line in &self.refused {
             tracing::warn!(line, "{FILE}: line not understood, ignored");
         }
-        #[cfg(feature = "pgo-flush")]
-        if let Some(dir) = exe_dir() {
-            // The C runtime opens the file by a narrow name: other letters may not reach it.
-            let file = profile_file(&dir);
-            let plain_ascii = file.to_str().is_some_and(|f| f.is_ascii());
-            tracing::warn!(
-                file = %file.display(),
-                plain_ascii,
-                "instrumented build: slow, counts what runs (scripts/PGO.md)"
-            );
+        #[cfg(vannum_pgo)]
+        match PROFILE_FILE.get() {
+            Some(file) => {
+                tracing::warn!(file = file.as_str(), "instrumented build: slow, counts what runs (scripts/PGO.md)")
+            }
+            None => tracing::error!("instrumented build: no file name for the counts, nothing is saved"),
         }
     }
 }
@@ -225,40 +221,106 @@ fn exe_dir() -> Option<PathBuf> {
 /// Where an instrumented build (`build-release.ps1 -ProfileGenerate`, scripts/PGO.md) keeps
 /// its counts: `logs` beside the executable, for `collect-logs.ps1`. With `%m` every start of
 /// the same build adds to one file (the runtime locks it), so a long play stays one file.
-#[cfg(any(test, feature = "pgo-flush"))]
+#[cfg(any(test, vannum_pgo))]
+const PROFILE_NAME: &str = "vodka-%m.profraw";
+
+#[cfg(test)]
 fn profile_file(dir: &Path) -> PathBuf {
-    dir.join("logs").join("vodka-%m.profraw")
+    dir.join("logs").join(PROFILE_NAME)
 }
 
-/// An instrumented build: names [`profile_file`] and writes the counts there every half
-/// minute. `LLVM_PROFILE_FILE` cannot do it, as the runtime reads it before `main`, and the
-/// runtime's own write at exit never comes for a game, which ends with `ExitProcess` or
-/// `TerminateProcess` (`larp_hle` lifecycle). Each write adds to the file, so the counts start
-/// again from nothing after it. (VODKA's `run.rs` wrote without that, counting early play twice.)
-/// Call after the variables are set and the allocator is tuned: it starts a thread.
-#[cfg(feature = "pgo-flush")]
-pub(crate) fn count_profile() {
-    use std::ffi::{CString, c_char, c_int};
-    // compiler-rt's profile runtime, linked in by `-C profile-generate`.
-    unsafe extern "C" {
-        fn __llvm_profile_set_filename(pattern: *const c_char);
-        fn __llvm_profile_write_file() -> c_int;
-        fn __llvm_profile_reset_counters();
+/// The file the counts go to, once named ([`count_profile`]).
+#[cfg(vannum_pgo)]
+static PROFILE_FILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Held while the counts are written. The last write keeps it, so the process never ends during
+/// one: a file cut short would refuse every later write to it.
+#[cfg(vannum_pgo)]
+static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+// compiler-rt's profile runtime, linked in by `-C profile-generate`.
+#[cfg(vannum_pgo)]
+unsafe extern "C" {
+    fn __llvm_profile_set_filename(pattern: *const std::ffi::c_char);
+    fn __llvm_profile_write_file() -> std::ffi::c_int;
+    fn __llvm_profile_reset_counters();
+}
+
+/// Adds the counts to the file and starts them again from nothing, as the next write adds again.
+/// Call with [`WRITING`] held. A failed write keeps them for the next.
+#[cfg(vannum_pgo)]
+fn write_counts() {
+    // SAFETY: the runtime's own calls, one at a time.
+    if unsafe { __llvm_profile_write_file() } == 0 {
+        unsafe { __llvm_profile_reset_counters() };
     }
-    let Some(dir) = exe_dir() else { return };
-    let _ = std::fs::create_dir_all(dir.join("logs"));
-    let Some(file) = profile_file(&dir).to_str().and_then(|f| CString::new(f).ok()) else { return };
+}
+
+/// The last write, just before the process ends (`larp_hle` lifecycle). Waits two seconds at
+/// most for a write under way.
+#[cfg(vannum_pgo)]
+fn last_counts() {
+    for _ in 0..200 {
+        let held = match WRITING.try_lock() {
+            Ok(held) => held,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                continue;
+            }
+        };
+        write_counts();
+        std::mem::forget(held);
+        return;
+    }
+}
+
+/// `dir` in letters the C runtime's narrow file names surely carry: the short (8.3) name when
+/// the folder has others (the install folder holds the Windows user name).
+#[cfg(vannum_pgo)]
+fn narrow(dir: &Path) -> Option<String> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    if let Some(plain) = dir.to_str().filter(|d| d.is_ascii()) {
+        return Some(plain.to_owned());
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetShortPathNameW(long: *const u16, short: *mut u16, length: u32) -> u32;
+    }
+    let long: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut short = vec![0u16; 1024];
+    // SAFETY: a NUL-terminated name and a buffer of the length given.
+    let n = unsafe { GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32) } as usize;
+    if n == 0 || n >= short.len() {
+        return None;
+    }
+    std::ffi::OsString::from_wide(&short[..n]).into_string().ok().filter(|d| d.is_ascii())
+}
+
+/// An instrumented build: names the file and writes the counts there every half minute and
+/// once more as the process ends. `LLVM_PROFILE_FILE` cannot name it, as the runtime reads it
+/// before `main`, and the runtime's own write at exit never comes for a game, which ends with
+/// `ExitProcess` or `TerminateProcess`. (VODKA's `run.rs` wrote without starting the counts
+/// again, counting early play twice.) Whether the file could be named. Call after the variables
+/// are set and the allocator is tuned: it starts a thread.
+#[cfg(vannum_pgo)]
+pub(crate) fn count_profile() -> bool {
+    let Some(logs) = exe_dir().map(|dir| dir.join("logs")) else { return false };
+    let _ = std::fs::create_dir_all(&logs);
+    let Some(file) = narrow(&logs).map(|logs| format!("{logs}\\{PROFILE_NAME}")) else { return false };
+    let Ok(name) = std::ffi::CString::new(file.as_str()) else { return false };
     // SAFETY: a valid C string, which the runtime copies.
-    unsafe { __llvm_profile_set_filename(file.as_ptr()) };
+    unsafe { __llvm_profile_set_filename(name.as_ptr()) };
+    let _ = PROFILE_FILE.set(file);
+    larp_hle::modules::lifecycle::on_end_write_counts(last_counts);
     let _ = std::thread::Builder::new().name("larp: profile counts".into()).spawn(|| {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(30));
-            // SAFETY: the runtime's own calls. A failed write keeps the counts for the next.
-            if unsafe { __llvm_profile_write_file() } == 0 {
-                unsafe { __llvm_profile_reset_counters() };
-            }
+            let _held = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+            write_counts();
         }
     });
+    true
 }
 
 /// Reads the preset and sets its variables. The first thing `main` does:
