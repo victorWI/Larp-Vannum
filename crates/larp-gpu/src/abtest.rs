@@ -212,6 +212,11 @@ pub fn on() -> bool {
     })
 }
 
+/// Whether one of the settings' tests runs (light or program test).
+pub(crate) fn trying() -> bool {
+    TRYING.load(Relaxed)
+}
+
 /// Reports made so far.
 pub fn reports() -> u32 {
     TURN.load(Relaxed)
@@ -287,6 +292,8 @@ pub(crate) fn report() {
             frame_ms = %format!("{:.2}", s.mean_ms),
             p99_ms = %format!("{:.2}", s.p99_ms),
             jitter_ms = %format!("{:.2}", s.jitter_ms),
+            // Builds ran in it: its frames are not like the others' (`scripts/ab_report.py`).
+            building = crate::tuning::last_report_building(),
             "{test}: the frames of this report ran with"
         ),
         // The two switched first: `scripts/ab_report.py` takes the first as switched every turn

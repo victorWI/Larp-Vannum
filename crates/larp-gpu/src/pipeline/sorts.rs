@@ -297,9 +297,33 @@ pub(crate) fn used(place: usize) -> bool {
     USED[place].get().is_some()
 }
 
-/// How many builds are being made now, of any program: the processor is busy with them.
+/// How many builds are being made now or are asked for and will be, of any program: the
+/// processor is or will be busy with them. (One asked for of a program the title has not run
+/// since is not made until it runs.)
 pub(crate) fn in_flight() -> usize {
-    (0..PLACES).map(|p| (0..SORTS.len()).filter(|&at| TAKEN[p][at].load(Relaxed) && MADE[p][at].0.get().is_none()).count()).sum()
+    (0..PLACES)
+        .map(|p| {
+            let (wanted, used) = (WANTED[p].load(Relaxed), USED[p].get().is_some());
+            (1..SORTS.len())
+                .filter(|&at| {
+                    let asked = TAKEN[p][at].load(Relaxed) || (used && wanted & (1 << at) != 0);
+                    asked && MADE[p][at].0.get().is_none()
+                })
+                .count()
+        })
+        .sum()
+}
+
+/// What the program at `place` was asked for and has not begun to be made: asked no more.
+/// Those being made go on. The sorts not made, for the log.
+pub(crate) fn unwant_unbegun(place: usize) -> Vec<usize> {
+    let wanted = WANTED[place].load(Relaxed);
+    let dropped: Vec<usize> = (1..SORTS.len())
+        .filter(|&at| wanted & (1 << at) != 0 && !TAKEN[place][at].load(Relaxed) && MADE[place][at].0.get().is_none())
+        .collect();
+    let bits = dropped.iter().fold(0, |bits, at| bits | 1 << at);
+    WANTED[place].fetch_and(!bits, Relaxed);
+    dropped
 }
 
 fn want(place: usize, bits: usize) {
@@ -437,7 +461,12 @@ fn make_next() {
         return;
     };
     let shader = USED[place].get().expect("looked at above");
-    let what = if place < PROGRAMS.len() { "light programs" } else { "program test" };
+    let what = match place {
+        _ if place < PROGRAMS.len() => "light programs",
+        _ if crate::abtest::trying() => "program test",
+        _ => "tested programs",
+    };
+    crate::tuning::building();
     let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(shader, at, what))).unwrap_or_else(|_| {
         tracing::warn!(hash = %shader.hash, sort = SORTS[at].0, "{what}: the translator stopped");
         None

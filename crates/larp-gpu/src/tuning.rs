@@ -22,6 +22,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use crate::pipeline::sorts;
 
@@ -79,6 +80,8 @@ struct Seen {
     times: Vec<(f64, u32)>,
     /// The graphics queue's whole time a frame: sum, reports.
     graphics: (f64, u32),
+    /// Something was being built in it: its times are not like the others' and stay out.
+    building: bool,
 }
 
 impl Seen {
@@ -100,6 +103,41 @@ struct Test {
     /// Once the sorts' turns are over: by program, the sort that won and how, and the turn
     /// where the winners' turns together begin.
     winners: Option<(Vec<Option<(usize, Found)>>, usize)>,
+    /// Why nothing was picked, in plain words, where it was not the sorts' times.
+    verdict: Option<String>,
+    /// The builds not begun by the cap were dropped.
+    capped: bool,
+}
+
+/// Something was built since the last report: a sort of ours ([`building`]), or the title's
+/// pipelines (sampled each frame while a test runs, [`frame`]).
+static BUSY: AtomicBool = AtomicBool::new(false);
+/// Whether builds ran in the last report, for the a/b test's line (`crate::abtest`).
+static LAST_BUILDING: AtomicBool = AtomicBool::new(false);
+
+/// A sort of a program begins to be made (`pipeline::sorts`).
+pub(crate) fn building() {
+    BUSY.store(true, Relaxed);
+}
+
+/// At each frame presented, in a measuring run: while a test runs, whether anything is built.
+#[inline]
+pub(crate) fn frame() {
+    if crate::abtest::trying() && !BUSY.load(Relaxed) && building_now() {
+        BUSY.store(true, Relaxed);
+    }
+}
+
+/// Whether the processor builds programs now: a sort of ours, being made or asked for, or the
+/// title's pipelines, being made or queued.
+fn building_now() -> bool {
+    let [_, _, making, queued] = crate::pipeline::host_counts();
+    sorts::in_flight() > 0 || making > 0 || queued > 0
+}
+
+/// Whether builds ran in the last report.
+pub(crate) fn last_report_building() -> bool {
+    LAST_BUILDING.load(Relaxed)
 }
 
 static TEST: Mutex<Option<Test>> = Mutex::new(None);
@@ -133,10 +171,18 @@ pub(crate) fn report<'a>(work: impl Iterator<Item = (usize, &'a str, f64)>, grap
         }
         last.report = Some(by_hash.clone());
     }
+    let building = BUSY.swap(false, Relaxed) | building_now();
+    LAST_BUILDING.store(building, Relaxed);
     let mut guard = test();
     let Some(test) = guard.as_mut() else { return };
     let Some((turn, trial)) = test.now else { return };
-    let entry = test.seen.entry(turn).or_insert_with(|| Seen { trial, times: vec![(0.0, 0); test.programs.len()], graphics: (0.0, 0) });
+    let entry = test.seen.entry(turn).or_insert_with(|| Seen {
+        trial,
+        times: vec![(0.0, 0); test.programs.len()],
+        graphics: (0.0, 0),
+        building: false,
+    });
+    entry.building |= building;
     let mut text = Vec::new();
     for (p, program) in test.programs.iter().enumerate() {
         let ms = by_hash.get(&program.hash).copied().unwrap_or(0.0);
@@ -156,6 +202,7 @@ pub(crate) fn report<'a>(work: impl Iterator<Item = (usize, &'a str, f64)>, grap
         setting = label(&test.trials, trial),
         programs = text.join(" "),
         graphics_queue_ms = %format!("{graphics_ms:.3}"),
+        building,
         "program test (F10): this report's programs, ms a frame"
     );
 }
@@ -228,7 +275,16 @@ pub fn begin() -> Result<usize, String> {
         "program test (F10): starts, with the heaviest compute programs here (ms a frame)"
     );
     let n = trials.len();
-    *test() = Some(Test { programs, trials, ready: Vec::new(), now: None, seen: BTreeMap::new(), winners: None });
+    *test() = Some(Test {
+        programs,
+        trials,
+        ready: Vec::new(),
+        now: None,
+        seen: BTreeMap::new(),
+        winners: None,
+        verdict: None,
+        capped: false,
+    });
     Ok(n)
 }
 
@@ -238,8 +294,9 @@ const UNUSED_AT_MOST: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// By trial, how many programs have it, once everything is made: `None` while something is
 /// still being made, of this test or another (the turns run with the processor as it plays).
-/// `since`: how long the test has been building.
-pub fn made(since: std::time::Duration) -> Option<Vec<usize>> {
+/// `since`: how long the test has been building. `capped`: it has waited long enough, what
+/// has not begun to be made is not made, and what is being made is waited for.
+pub fn made(since: std::time::Duration, capped: bool) -> Option<Vec<usize>> {
     let mut guard = test();
     let test = guard.as_mut()?;
     if since > UNUSED_AT_MOST && test.programs.iter().any(|p| !sorts::used(p.place)) {
@@ -252,6 +309,16 @@ pub fn made(since: std::time::Duration) -> Option<Vec<usize>> {
             used
         });
     }
+    if capped && !test.capped {
+        test.capped = true;
+        for p in &test.programs {
+            let dropped = sorts::unwant_unbegun(p.place);
+            if !dropped.is_empty() {
+                let sorts = dropped.iter().map(|&at| sorts::SORTS[at].0).collect::<Vec<_>>().join(" ");
+                tracing::info!(hash = p.hash, name = p.name, sorts, "program test (F10): not begun in time, not tried");
+            }
+        }
+    }
     if sorts::in_flight() > 0 {
         return None;
     }
@@ -263,11 +330,15 @@ pub fn made(since: std::time::Duration) -> Option<Vec<usize>> {
                 .programs
                 .iter()
                 .filter(|p| p.own != *at)
-                .map(|p| sorts::made_at(p.place, *at, false))
+                .map(|p| sorts::made_at(p.place, *at, test.capped))
                 .try_fold(0, |n, made| Some(n + usize::from(made?))),
         })
         .collect()
 }
+
+/// Turns with builds running left out of a test's judging: above this share, nothing is
+/// decided.
+const MOST_LEFT_OUT: f64 = 1.0 / 3.0;
 
 /// How far the making is, 0 to 1.
 pub fn progress() -> f32 {
@@ -381,6 +452,16 @@ pub fn confirm(next: usize) -> Vec<usize> {
     let mut guard = test();
     let Some(test) = guard.as_mut() else { return Vec::new() };
     let last = test.seen.keys().next_back().copied().unwrap_or(0);
+    let left_out = test.seen.values().filter(|s| s.building).count();
+    if left_out > 0 {
+        tracing::info!(left_out, of = test.seen.len(), "program test (F10): turns with programs being built left out");
+    }
+    if left_out as f64 > MOST_LEFT_OUT * test.seen.len() as f64 {
+        tracing::info!("program test (F10): programs were being built in too many turns, nothing decided");
+        test.verdict = Some("Programs were being built during too many turns. Nothing changed.".into());
+        test.winners = Some((test.programs.iter().map(|_| None).collect(), next));
+        return Vec::new();
+    }
     let mut winners = Vec::new();
     for (p, program) in test.programs.iter().enumerate() {
         let turns: Vec<Option<(usize, f64)>> = (0..=last)
@@ -389,7 +470,7 @@ pub fn confirm(next: usize) -> Vec<usize> {
                 let (sum, n) = seen.times[p];
                 // A sort this program did not have ran as it was: no round of that sort.
                 let ready = seen.trial == 0 || test.ready.get(seen.trial).is_some_and(|r| r[p]);
-                (n > 0 && ready).then(|| (seen.trial, sum / f64::from(n)))
+                (n > 0 && ready && !seen.building).then(|| (seen.trial, sum / f64::from(n)))
             })
             .collect();
         let found = judge(&turns, test.trials.len());
@@ -422,6 +503,7 @@ pub fn confirm(next: usize) -> Vec<usize> {
     }
     if winners.iter().all(Option::is_none) {
         tracing::info!("program test (F10): no sort was clearly faster, nothing changed");
+        test.verdict = Some("Nothing was clearly faster here. Nothing changed.".into());
         test.winners = Some((winners, next));
         return Vec::new();
     }
@@ -431,9 +513,9 @@ pub fn confirm(next: usize) -> Vec<usize> {
 }
 
 /// The test ends; `done`: it ran all its turns, and the winners are kept if together they
-/// were still clearly faster than as it was.
-pub fn end(done: bool) {
-    let Some(test) = test().take() else { return };
+/// were still clearly faster than as it was. What came of it in plain words, for the screen.
+pub fn end(done: bool) -> Option<String> {
+    let Some(test) = test().take() else { return None };
     for p in &test.programs {
         sorts::hold_place(p.place, None);
         // What is not made yet does not go on into later play or a later test.
@@ -441,11 +523,11 @@ pub fn end(done: bool) {
     }
     if !done {
         tracing::info!("program test (F10): stopped before its end, nothing picked");
-        return;
+        return None;
     }
-    let Some((winners, from)) = &test.winners else { return };
+    let Some((winners, from)) = &test.winners else { return None };
     if winners.iter().all(Option::is_none) {
-        return;
+        return test.verdict.clone();
     }
     // The winners together: all the programs' time, those that ran in every turn of it.
     let last = test.seen.keys().next_back().copied().unwrap_or(0);
@@ -457,7 +539,7 @@ pub fn end(done: bool) {
     let series = |ms: &dyn Fn(&Seen) -> Option<f64>| -> Vec<Option<(usize, f64)>> {
         (0..=last)
             .map(|turn| {
-                let seen = test.seen.get(&turn).filter(|_| range.contains(&turn))?;
+                let seen = test.seen.get(&turn).filter(|s| range.contains(&turn) && !s.building)?;
                 match seen.trial {
                     0 => Some((0, ms(seen)?)),
                     t if t == picks => Some((1, ms(seen)?)),
@@ -474,7 +556,9 @@ pub fn end(done: bool) {
     let queue = judge(&series(&Seen::graphics), 2).remove(0);
     let queue_ok = !queue.costlier();
     let clear = all_counted && found.clear_of(of) && queue_ok;
+    let left_out = range.clone().filter(|turn| test.seen.get(turn).is_some_and(|s| s.building)).count();
     tracing::info!(
+        left_out,
         programs = counted.len(),
         all_winners_counted = all_counted,
         rounds = found.rounds,
@@ -489,15 +573,22 @@ pub fn end(done: bool) {
         clear,
         "program test (F10): the picks together against as it was"
     );
+    if found.rounds < MIN_ROUNDS || queue.rounds < MIN_ROUNDS {
+        tracing::info!(left_out, "program test (F10): too few turns of the picks together to judge, nothing saved");
+        return Some(match left_out {
+            0 => "The programs did not run in enough turns to check. Nothing saved.".into(),
+            _ => "Programs were being built while the picks were checked. Nothing saved.".into(),
+        });
+    }
     if !queue_ok {
         tracing::info!("program test (F10): the graphics queue took longer with the picks, nothing saved");
-        return;
+        return Some("The faster programs made other work slower. Nothing saved.".into());
     }
     if !clear {
         tracing::info!("program test (F10): the picks together were not clearly faster, nothing saved");
-        return;
+        return Some("Together they were not clearly faster. Nothing saved.".into());
     }
-    let Some(path) = path() else { return };
+    let Some(path) = path() else { return None };
     let ours = card();
     let mut kept = std::fs::read_to_string(&path).map(|t| parse(&t)).unwrap_or_default();
     if kept.card.is_none() || kept.card != ours {
@@ -515,18 +606,20 @@ pub fn end(done: bool) {
     }
     kept.card = ours;
     let picks = kept.picks.iter().map(|(h, (s, _))| format!("{h}={s}")).collect::<Vec<_>>();
+    let faster = winners.iter().flatten().count();
     match write(&path, &text_of(&kept)) {
-        Ok(()) if sorts::saved_on() => tracing::info!(
-            file = %path.display(),
-            ?picks,
-            "program test (F10): picks saved, they run from now on and at every start"
-        ),
-        Ok(()) => tracing::info!(
-            file = %path.display(),
-            ?picks,
-            "program test (F10): picks saved; Tested programs is off, so they run once it is on"
-        ),
-        Err(e) => tracing::warn!(file = %path.display(), error = %e, "program test (F10): picks not saved"),
+        Ok(()) if sorts::saved_on() => {
+            tracing::info!(file = %path.display(), ?picks, "program test (F10): picks saved, they run from now on and at every start");
+            Some(format!("Saved what is faster on this card for {faster} of the heaviest programs."))
+        }
+        Ok(()) => {
+            tracing::info!(file = %path.display(), ?picks, "program test (F10): picks saved; Tested programs is off, so they run once it is on");
+            Some(format!("Saved what is faster for {faster} programs. Turn Tested programs on to use it."))
+        }
+        Err(e) => {
+            tracing::warn!(file = %path.display(), error = %e, "program test (F10): picks not saved");
+            Some(format!("The picks could not be saved ({e})."))
+        }
     }
 }
 

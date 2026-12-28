@@ -39,10 +39,13 @@ PROGRAM_START = re.compile(r'program test \(F10\): starts.*?programs="([^"]*)"')
 PROGRAM_RESULT = re.compile(r'program test \(F10\): result (.*)')
 PROGRAM_SAVED = re.compile(r'program test \(F10\): (picks saved.*|no sort was clearly faster.*|stopped before its end.*'
                            r'|the picks together.*|not begun.*|the graphics queue took longer.*|the builds took too long.*'
-                           r'|no other build.*|not run since the test began.*)')
+                           r'|no other build.*|not run since the test began.*|turns with programs being built.*'
+                           r'|programs were being built.*|too few turns.*|not begun in time.*)')
 # The same rule as the game's (`larp_gpu::tuning`): faster every round, in two rounds or more,
 # by 0.03 ms, 5 percent and twice the drift of "as it was".
 MIN_ROUNDS, MIN_GAIN_MS, MIN_SHARE, NOISE_TIMES = 2, 0.03, 0.05, 2.0
+# Programs were being built in that report (0.5.17): its frames are not like the others'.
+BUILDING = re.compile(r"\bbuilding=true\b")
 CARD = re.compile(r"the card's time by what ran .*?graphics queue ([\d.]+) ms")
 ENTRY = re.compile(r"([^;]+?) (\d+\.\d{3}) \((\d+\.\d), (\d+\.\d{3})\)(?:; |$)")
 GROUPS = {
@@ -56,6 +59,7 @@ GROUPS = {
 
 def read(path):
     rows, frame, state, spacing = [], None, None, {}
+    building = False
     names = ["", ""]
     for line in open(path, encoding="utf-8", errors="replace"):
         line = re.sub(r"\x1b\[[0-9;]*m", "", line)
@@ -66,16 +70,17 @@ def read(path):
             spacing = {k: float(v) for k, v in NUM.findall(m[1])}
         elif m := TRIED.search(line):
             state = m[1]
+            building = bool(BUILDING.search(line))
         elif m := CARD.search(line):
             row = None  # a menu or a loading screen: no neighbour across it
-            if state is not None and frame and frame[1] > 2000 and frame[0] < 250:
+            if state is not None and not building and frame and frame[1] > 2000 and frame[0] < 250:
                 row = {"state": state, "frame": frame[0], "draws": frame[1], "card work": float(m[1]), **spacing}
                 body = line.split("longest stretch in ms): ", 1)[1].split("; the draws of all")[0]
                 row["work"] = {n.strip(): float(ms) for n, ms, _, _ in ENTRY.findall(body)}
                 for name, pattern in GROUPS.items():
                     row[name] = sum(ms for n, ms in row["work"].items() if re.search(pattern, n))
             rows.append(row)
-            state, spacing = None, {}
+            state, spacing, building = None, {}, False
         elif m := FRAME.search(line):
             frame = (float(m[2]), int(m[3]))
     return rows, names
@@ -180,7 +185,8 @@ def programs(path):
                 names[hash_] = rest.split(" ", 1)[1].strip("()") if " " in rest else hash_
         elif m := PROGRAM_TURN.search(line):
             times = {h: float(ms) for h, _, ms in (e.partition("=") for e in m[3].split())}
-            turns[int(m[1])] = (m[2], times)
+            # A turn with programs being built is left out, as the game leaves it out.
+            turns[int(m[1])] = (m[2], {} if BUILDING.search(line) else times)
         elif m := PROGRAM_RESULT.search(line):
             notes.append(m[1])
         elif m := PROGRAM_SAVED.search(line):
