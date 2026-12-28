@@ -287,6 +287,8 @@ def left_out():
 def main():
     if len(sys.argv) > 2:
         rounds(sys.argv[1:])
+        for k in LEFT_OUT:  # counted again below, once per log
+            LEFT_OUT[k] = 0
     for path in sys.argv[1:]:
         if len(sys.argv) > 2:
             print(f"== {path}")
