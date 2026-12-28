@@ -36,9 +36,10 @@ fn turns(made: &[usize]) -> Vec<usize> {
 
 const BUILDING: &str = "One or two minutes. Stand still. F12 or F10 > Vannum stops it.";
 const BUILDING_PROGRAMS: &str = "Two or three minutes. Stand still. F10 > Vannum stops it.";
+const MEASURING: &str = "Close the menu and stand still: about ten seconds.";
 /// After this the test begins with what is made (0.5.7: three translations ran for minutes).
 const BUILD_AT_MOST: std::time::Duration = std::time::Duration::from_secs(75);
-/// The program test has more to make: up to eight programs in six sorts.
+/// The program test has more to make: up to eight programs in four sorts.
 const BUILD_PROGRAMS_AT_MOST: std::time::Duration = std::time::Duration::from_secs(150);
 /// The programs get their place as the test begins, and are seen by the next dispatch of each.
 const BUILD_PROGRAMS_AT_LEAST: std::time::Duration = std::time::Duration::from_secs(2);
@@ -69,6 +70,12 @@ struct Test {
     /// The part made, as last shown.
     built: f32,
     began: std::time::Instant,
+    /// The program test's: whether it has its programs yet, and the reports there were when
+    /// the menu closed (it takes them from a report all its own after that).
+    begun: bool,
+    closed_at: Option<u32>,
+    /// The program test's: the winners' turns together are added.
+    confirming: bool,
 }
 
 /// The test asked for: 0 none, 1 the light test, 2 the program test.
@@ -111,7 +118,7 @@ pub(super) fn title_asked() {
 /// update has not run for a second, the poll steps the test in its place (the steps only touch
 /// shared state), and says so in the log once.
 pub fn poll() {
-    if !abtest::on() || !(ASKED.load(Relaxed) != 0 || running()) {
+    if !abtest::on() || !(ASKED.load(Relaxed) != 0 || running() || NOTE_UNTIL.load(Relaxed) != 0) {
         return;
     }
     let now = clock();
@@ -144,22 +151,24 @@ pub(super) fn step() {
             return;
         }
         let kind = if asked == 2 { Kind::Programs } else { Kind::Light };
-        match kind {
-            Kind::Light => vannum::want_light_sorts(),
-            Kind::Programs => {
-                if let Err(why) = tuning::begin() {
-                    tracing::info!(why, "program test (F10): not begun");
-                    overlay::show_test("No program test here.", &why, 1.0);
-                    NOTE_UNTIL.store(clock() + 4000, Relaxed);
-                    return;
-                }
-            }
+        let light = kind == Kind::Light;
+        *guard = Some(Test {
+            kind,
+            turns: Vec::new(),
+            at: 0,
+            from: reports,
+            built: 0.0,
+            began: std::time::Instant::now(),
+            begun: light,
+            closed_at: None,
+            confirming: false,
+        });
+        if light {
+            vannum::want_light_sorts();
+            begun(kind);
+        } else {
+            overlay::show_test("Measuring this place first.", MEASURING, 0.0);
         }
-        tracing::info!("{}: starts", kind.name());
-        abtest::tries(kind.name(), Some("making".to_owned()));
-        overlay::show_test("Building the programs to test.", building(kind), 0.0);
-        pictures::clear();
-        *guard = Some(Test { kind, turns: Vec::new(), at: 0, from: reports, built: 0.0, began: std::time::Instant::now() });
         return;
     }
     let until = NOTE_UNTIL.load(Relaxed);
@@ -171,6 +180,28 @@ pub(super) fn step() {
     }
     let Some(test) = guard.as_mut() else { return };
     let kind = test.kind;
+    if !test.begun {
+        // The heaviest programs of a report with the menu closed all through it.
+        if crate::modules::gameinput::f10_open() {
+            test.closed_at = None;
+            return;
+        }
+        let closed = *test.closed_at.get_or_insert(reports);
+        if reports < closed + 2 {
+            return;
+        }
+        if let Err(why) = tuning::begin() {
+            tracing::info!(why, "program test (F10): not begun");
+            *guard = None;
+            overlay::show_test("No program test here.", &why, 1.0);
+            NOTE_UNTIL.store(clock() + 6000, Relaxed);
+            return;
+        }
+        test.begun = true;
+        test.began = std::time::Instant::now();
+        begun(kind);
+        return;
+    }
     if test.turns.is_empty() {
         let waited = test.began.elapsed() > if kind == Kind::Light { BUILD_AT_MOST } else { BUILD_PROGRAMS_AT_MOST };
         let made: Option<Vec<usize>> = match kind {
@@ -205,11 +236,25 @@ pub(super) fn step() {
     }
     test.at += 1;
     test.from = reports;
+    if test.at == test.turns.len() && kind == Kind::Programs && !test.confirming {
+        // The winners, if any, together against as it was before they are kept.
+        test.confirming = true;
+        let more = tuning::confirm(test.at);
+        test.turns.extend(more);
+    }
     if test.at == test.turns.len() {
         end(&mut guard, "done");
     } else {
         hold(kind, &test.turns, test.at);
     }
+}
+
+/// The test has what it tries: the sorts are being made.
+fn begun(kind: Kind) {
+    tracing::info!("{}: starts", kind.name());
+    abtest::tries(kind.name(), Some("making".to_owned()));
+    overlay::show_test("Building the programs to test.", building(kind), 0.0);
+    pictures::clear();
 }
 
 fn building(kind: Kind) -> &'static str {

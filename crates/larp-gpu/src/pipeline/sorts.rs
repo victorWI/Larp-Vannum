@@ -36,7 +36,7 @@ const fn profile(name: &'static str) -> Recipe {
 /// What the variable, the menu and the log call each, and how it is translated. The first is
 /// the run's own. "balanced" keeps more of what loops share, but little enough for the
 /// registers: for where the light one shows dark spots, if it is the light one that does.
-pub(crate) const SORTS: [(&str, Recipe); 7] = [
+pub(crate) const SORTS: [(&str, Recipe); 6] = [
     ("vodka", Recipe { passes: None, profile: None, plain: false, unpromoted: false, wave32: false }),
     ("light", profile("aggressive")),
     ("balanced", profile("balanced")),
@@ -44,14 +44,17 @@ pub(crate) const SORTS: [(&str, Recipe); 7] = [
     // street) was not made in either of the two above after minutes.
     ("nohoist", profile("nohoist")),
     ("remat", profile("rematonly")),
-    // 0.5.17, for the program test alone: the same clean-ups mixed in two more ways. Each
-    // profile only moves where values are made and how often (what is shared, hoisted or made
-    // again); none of them changes a number. The wide loads and waves of 32 are left out.
+    // 0.5.17, for the program test: the same clean-ups mixed in one more way. Each profile
+    // only moves where values are made and how often (what is shared, hoisted or made again);
+    // none of them changes a number. The wide loads and waves of 32 are left out.
     ("nofixed", profile("nofixed")),
-    ("aggremat", profile("aggressiveremat")),
 ];
 /// The sorts the light switch and the light test know: the first five.
 pub(crate) const LIGHT_SORTS: usize = 5;
+/// The sorts the program test tries. Not the light one's profile ("aggressive"): where the
+/// light one was tried, "in between" is there for dark spots that may be its own, and the
+/// tester takes no change to the picture.
+pub(crate) const PROGRAM_SORTS: [&str; 5] = ["vodka", "balanced", "nohoist", "remat", "nofixed"];
 
 /// The first [`PROVEN`] follow the player's pick: `IrradianceCache_Shade`, the four that go up
 /// and down with it, and `IrradianceCache_ShadeSecondary`, the same code at other offsets. The
@@ -64,7 +67,7 @@ const PROGRAMS: [&str; 7] = [
 ];
 const PROVEN: usize = 6;
 /// Places after [`PROGRAMS`] for the programs the program test tries or picked a sort for.
-const TUNED: usize = 16;
+const TUNED: usize = 64;
 pub(crate) const PLACES: usize = PROGRAMS.len() + TUNED;
 static TUNED_HASH: [OnceLock<String>; TUNED] = [const { OnceLock::new() }; TUNED];
 
@@ -76,10 +79,10 @@ pub(crate) fn hash_of(place: usize) -> Option<&'static str> {
     }
 }
 
-/// Whether the program follows the player's "Light programs" pick: the program test leaves
-/// those to it.
-pub(crate) fn follows_light(hash: &str) -> bool {
-    PROGRAMS[..PROVEN].contains(&hash)
+/// Whether the program is one of the light programs, which follow the player's "Light
+/// programs" pick or the light test: the program test leaves those to them.
+pub(crate) fn light_program(hash: &str) -> bool {
+    PROGRAMS.contains(&hash)
 }
 
 /// What the pipelines of one compute program ask at each dispatch: 1 more than its place,
@@ -127,8 +130,9 @@ pub(super) fn place(shaders: &[Arc<Shader>]) -> Option<&'static Cell> {
 fn first_cells() -> HashMap<String, &'static Cell> {
     let mut cells = HashMap::new();
     for (hash, sort) in crate::tuning::saved() {
-        if let Some(place) = assign(&mut cells, &hash) {
-            SAVED[place].store(sort, Relaxed);
+        match assign(&mut cells, &hash) {
+            Some(place) => SAVED[place].store(sort, Relaxed),
+            None => tracing::warn!(hash, sort = SORTS[sort].0, "program test pick left out: every place is taken"),
         }
     }
     cells
@@ -159,8 +163,9 @@ pub(crate) fn register(hash: &str) -> Option<usize> {
     assign(cells.get_or_insert_with(first_cells), hash)
 }
 
-/// A pipeline once it is made; `None` in it: it could not be.
-struct Slot(OnceLock<Option<HostPipeline>>);
+/// A pipeline once it is made; `None` in it: it could not be, or it is the usual one's code.
+/// Boxed: there are [`PLACES`] times [`SORTS`] of them.
+struct Slot(OnceLock<Option<Box<HostPipeline>>>);
 // SAFETY: D3D12 objects are free-threaded, as `make::Pending`'s are; the rest is plain data.
 unsafe impl Send for Slot {}
 // SAFETY: as above.
@@ -201,7 +206,7 @@ pub(crate) fn use_saved(on: bool) {
     USE_SAVED.store(u8::from(on), Relaxed);
 }
 
-fn saved_on() -> bool {
+pub(crate) fn saved_on() -> bool {
     match USE_SAVED.load(Relaxed) {
         2 => {
             let on = std::env::var(crate::tuning::SWITCH).map_or(true, |v| v.trim() != "0");
@@ -334,7 +339,7 @@ pub(super) fn picked<'a>(place: u8, shader: &Arc<Shader>, usual: &'a HostPipelin
         return usual;
     }
     match MADE[place][at].0.get() {
-        Some(made) => made.as_ref().unwrap_or(usual),
+        Some(made) => made.as_deref().unwrap_or(usual),
         None => {
             want(place, 1 << at);
             usual
@@ -404,7 +409,7 @@ fn make_next() {
         tracing::warn!(hash = %shader.hash, sort = SORTS[at].0, "light programs: the translator stopped");
         None
     });
-    let _ = MADE[place][at].0.set(made);
+    let _ = MADE[place][at].0.set(made.map(Box::new));
 }
 
 /// `shader` by sort `at`, as a host pipeline with a layout of its own.
@@ -420,11 +425,20 @@ fn make(shader: &Shader, at: usize) -> Option<HostPipeline> {
     if usual.replaced {
         return refuse_replaced(shader);
     }
-    let host = match translate_as(&shader.container, recipe) {
+    // With the screen effects the player left out, as the usual build is
+    // (`crate::shader_cache`): some of them change compute programs.
+    let strips = crate::shader_cache::postfx_strips(&shader.container);
+    let host = match larp_shader::emit::with_postfx_strips(strips, || translate_as(&shader.container, recipe)) {
         Ok(host) => host,
         Err(e) => return refused(&e.to_string()),
     };
     let (bytes, groups) = (host.dxil.len(), host.lds_meetings);
+    // The same code as the usual build (a sort of the profile the program has anyway): none
+    // of its own, so no test tries it and no pick runs it in the usual one's place.
+    if shader.dxil_bytes(false, false).is_some_and(|usual| *usual == *host.dxil) {
+        tracing::info!(hash = %shader.hash, sort = name, "light programs: the same code as the usual one, that one runs");
+        return None;
+    }
     let programs = larp_shader::Container::parse(&shader.container)
         .ok()
         .and_then(|c| larp_shader::native_programs(c.part(larp_shader::FourCC::DXIL)?.data).ok())
@@ -469,6 +483,8 @@ mod light_program_tests {
         assert!((1..PROGRAMS.len()).all(|i| !PROGRAMS[..i].contains(&PROGRAMS[i])));
         assert!(PROGRAMS.iter().all(|p| p.len() == 16 && u64::from_str_radix(p, 16).is_ok()));
         assert!(LIGHT_SORTS <= SORTS.len() && SORTS.len() < usize::BITS as usize);
+        assert!(PROGRAM_SORTS.iter().all(|name| sort_of(name).is_some()) && PROGRAM_SORTS[0] == SORTS[0].0);
+        assert!(!PROGRAM_SORTS.contains(&"light"));
         for (name, _) in crate::vannum::SWITCHES.iter().find(|s| s.key == "LARP_LIGHT_PROGRAMS").unwrap().choices {
             assert!(sort_of(name).is_some_and(|at| at < LIGHT_SORTS), "{name}");
         }

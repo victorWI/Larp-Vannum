@@ -229,7 +229,7 @@ fn vannum_info(i: usize) -> Info {
         return Info {
             title: "Program test".into(),
             about: "Tries the heaviest programs of this place in every way they can be built, while you stand still. \
-                    Keeps what is clearly faster on this card for every start. About five minutes."
+                    Keeps what is clearly faster on this card, also together, for every start. About six minutes."
                 .into(),
             facts: vec![("Saved in".into(), larp_gpu::tuning::FILE.into())],
             ..Info::default()
@@ -238,7 +238,7 @@ fn vannum_info(i: usize) -> Info {
     let Some(switch) = vannum::SWITCHES.get(i) else {
         return Info {
             title: "Back to what Vannum recommends".into(),
-            about: format!("Forgets every pick on this tab ({}). Applies at the next start.", vannum::FILE),
+            about: format!("Forgets every pick on this tab ({} and {}). Applies at the next start.", vannum::FILE, larp_gpu::tuning::FILE),
             ..Info::default()
         };
     };

@@ -318,8 +318,9 @@ pub fn hold_light_sort(at: Option<usize>) {
     crate::pipeline::sorts::hold(at);
 }
 
-/// Every pick forgotten: the next start goes by `vannum.ini` alone.
+/// Every pick forgotten, the program test's too: the next start goes by `vannum.ini` alone.
 pub fn forget() -> std::io::Result<()> {
+    crate::tuning::forget()?;
     let mut store = store();
     if let Some(path) = &store.path
         && let Err(e) = std::fs::remove_file(path)

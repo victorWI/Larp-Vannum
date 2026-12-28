@@ -2488,6 +2488,9 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
 
 /// Non-blocking peek of a title pipeline's host pipeline for read-only draw
 /// probes so they never queue or trigger a pipeline wait before `prepare`.
+/// It is the usual build: while a light pick or a test's sort runs in its
+/// place ([`sorts`]), what the diagnostics say of its views and code is of
+/// the usual one.
 pub(crate) fn peek_host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     if this.is_null() {
         return None;

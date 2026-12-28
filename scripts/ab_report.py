@@ -37,7 +37,8 @@ TRIED = re.compile(r'(?:settings|light|program) test \(F1[02]\): the frames.*?se
 PROGRAM_TURN = re.compile(r'program test \(F10\): this report\'s programs.*?turn=(\d+) setting="([^"]+)" programs="([^"]*)"')
 PROGRAM_START = re.compile(r'program test \(F10\): starts.*?programs="([^"]*)"')
 PROGRAM_RESULT = re.compile(r'program test \(F10\): result (.*)')
-PROGRAM_SAVED = re.compile(r'program test \(F10\): (picks saved.*|no sort was clearly faster.*|stopped before its end.*)')
+PROGRAM_SAVED = re.compile(r'program test \(F10\): (picks saved.*|no sort was clearly faster.*|stopped before its end.*'
+                           r'|the picks together.*|not begun.*)')
 # The same rule as the game's (`larp_gpu::tuning`): faster every round, in two rounds or more,
 # by 0.03 ms, 5 percent and twice the drift of "as it was".
 MIN_ROUNDS, MIN_GAIN_MS, MIN_SHARE, NOISE_TIMES = 2, 0.03, 0.05, 2.0
@@ -165,7 +166,8 @@ def settings(rows):
 
 
 def programs(path):
-    """Each program's own card time in each sort against the reports as it was around it."""
+    """Each program's own card time in each sort against the reports as it was around it.
+    "programs=picks" is the winners together, at the end, before the game keeps them."""
     tests, turns, names, notes = [], {}, {}, []
     for line in open(path, encoding="utf-8", errors="replace"):
         line = re.sub(r"\x1b\[[0-9;]*m", "", line)
