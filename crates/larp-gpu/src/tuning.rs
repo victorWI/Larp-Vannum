@@ -114,6 +114,9 @@ struct Test {
 static BUSY: AtomicBool = AtomicBool::new(false);
 /// Whether builds ran in the last report, for the a/b test's line (`crate::abtest`).
 static LAST_BUILDING: AtomicBool = AtomicBool::new(false);
+/// The title's pipelines made so far, at the last report: a compile between two frames is
+/// seen by the count going up, though no frame saw it running.
+static LAST_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A sort of a program begins to be made (`pipeline::sorts`).
 pub(crate) fn building() {
@@ -171,7 +174,9 @@ pub(crate) fn report<'a>(work: impl Iterator<Item = (usize, &'a str, f64)>, grap
         }
         last.report = Some(by_hash.clone());
     }
-    let building = BUSY.swap(false, Relaxed) | building_now();
+    let made = crate::pipeline::host_counts()[0];
+    let compiled = LAST_MADE.swap(made, Relaxed) != made;
+    let building = BUSY.swap(false, Relaxed) | building_now() | compiled;
     LAST_BUILDING.store(building, Relaxed);
     let mut guard = test();
     let Some(test) = guard.as_mut() else { return };
@@ -452,11 +457,14 @@ pub fn confirm(next: usize) -> Vec<usize> {
     let mut guard = test();
     let Some(test) = guard.as_mut() else { return Vec::new() };
     let last = test.seen.keys().next_back().copied().unwrap_or(0);
-    let left_out = test.seen.values().filter(|s| s.building).count();
+    // Turn 0 is in no round (turn 1 is "as it was" too), and its report also holds the frames
+    // before the turns, while the last build ended: it counts neither way.
+    let judged = test.seen.iter().filter(|(turn, _)| **turn > 0);
+    let (left_out, of) = judged.fold((0, 0), |(n, of), (_, s)| (n + usize::from(s.building), of + 1));
     if left_out > 0 {
-        tracing::info!(left_out, of = test.seen.len(), "program test (F10): turns with programs being built left out");
+        tracing::info!(left_out, of, "program test (F10): turns with programs being built left out");
     }
-    if left_out as f64 > MOST_LEFT_OUT * test.seen.len() as f64 {
+    if left_out as f64 > MOST_LEFT_OUT * of as f64 {
         tracing::info!("program test (F10): programs were being built in too many turns, nothing decided");
         test.verdict = Some("Programs were being built during too many turns. Nothing changed.".into());
         test.winners = Some((test.programs.iter().map(|_| None).collect(), next));
