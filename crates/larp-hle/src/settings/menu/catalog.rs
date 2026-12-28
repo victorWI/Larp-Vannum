@@ -40,7 +40,7 @@ pub(super) enum Item {
     Option(&'static str),
     Control(Id),
     /// A Vannum switch by its place in `larp_gpu::vannum::SWITCHES`; one past the last: the row
-    /// that forgets the player's picks.
+    /// that forgets the player's picks; two past: the light test of a test run.
     Vannum(usize),
 }
 
@@ -68,7 +68,7 @@ pub(super) fn groups(tab: Tab) -> &'static [Group] {
 
 /// The Vannum tab: every switch, then the row that puts them all back.
 fn vannum_groups() -> &'static [Group] {
-    static GROUPS: std::sync::OnceLock<[Group; 2]> = std::sync::OnceLock::new();
+    static GROUPS: std::sync::OnceLock<[Group; 3]> = std::sync::OnceLock::new();
     GROUPS.get_or_init(|| {
         let n = larp_gpu::vannum::SWITCHES.len();
         let switches: &'static [Item] = Vec::leak((0..n).map(Item::Vannum).collect());
@@ -78,6 +78,12 @@ fn vannum_groups() -> &'static [Group] {
                 note: Some("Larp-Vannum's own changes. Each can be turned off on its own."),
                 major: true,
                 items: switches,
+            },
+            Group {
+                title: "Test run",
+                note: Some("Only while the launcher's test run is on. Stand still in a busy street first."),
+                major: false,
+                items: Vec::leak(vec![Item::Vannum(n + 1)]),
             },
             group("Defaults", Vec::leak(vec![Item::Vannum(n)])),
         ]
@@ -622,7 +628,7 @@ mod tests {
             Id::PromptStyle, Id::ResetDefaults,
         ].map(Item::Control));
         expected.extend((0..mnk::CONTROLS.len()).map(|i| Item::Control(Id::Bind(i))));
-        expected.extend((0..=larp_gpu::vannum::SWITCHES.len()).map(Item::Vannum));
+        expected.extend((0..=larp_gpu::vannum::SWITCHES.len() + 1).map(Item::Vannum));
 
         for tab in Tab::ALL {
             let mut labels = std::collections::HashSet::new();
@@ -636,6 +642,7 @@ mod tests {
                         (w.label, w.about)
                     }
                     Item::Control(id) => controls::words(id),
+                    Item::Vannum(i) if i == larp_gpu::vannum::SWITCHES.len() + 1 => ("Light test", "Tries each light program."),
                     Item::Vannum(i) => larp_gpu::vannum::SWITCHES.get(i)
                         .map_or(("Back to what Vannum recommends", "Forgets every pick."), |s| (s.label, s.about)),
                 };

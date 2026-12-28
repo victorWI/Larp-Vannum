@@ -12,7 +12,9 @@ impl Layout<'_> {
                 Block::Header(version) => {
                     widgets::logo(&mut canvas, t, Point::new(r.x, r.y), ROW);
                     let brand = TextStyle::new(Face::ItalicBlack, 15.0);
-                    let end = left(&mut canvas, r.x + ROW + 7.0, y, "VODKA", brand, t.fg);
+                    let start = r.x + ROW + 7.0;
+                    let end = left(&mut canvas, start, y, "Vannum", brand, t.fg);
+                    widgets::dusk_rule(&mut canvas, Rect::new(start, y + 8.0, end - start, 1.5));
                     let version = fit(version, VALUE, r.right() - end - 10.0);
                     right(&mut canvas, r.right(), y, &version, VALUE, t.muted);
                 }

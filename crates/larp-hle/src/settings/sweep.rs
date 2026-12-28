@@ -9,7 +9,7 @@
 //! worth anything here.)
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use larp_gpu::{abtest, overlay, vannum};
 
@@ -30,7 +30,7 @@ fn turns(made: &[usize]) -> Vec<usize> {
     all
 }
 
-const BUILDING: &str = "One or two minutes. Stand still. F12 stops it.";
+const BUILDING: &str = "One or two minutes. Stand still. F12 or F10 > Vannum stops it.";
 /// After this the test begins with what is made (0.5.7: three translations ran for minutes).
 const BUILD_AT_MOST: std::time::Duration = std::time::Duration::from_secs(75);
 
@@ -51,6 +51,52 @@ static TEST: Mutex<Option<Test>> = Mutex::new(None);
 /// Asks for the test; again while it runs: ends it.
 pub fn start_test() {
     ASKED.store(true, Relaxed);
+}
+
+/// The test is running (or being made).
+pub fn running() -> bool {
+    TEST.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+/// Milliseconds since [`clock`]'s start at the title's last settings update, 0 before the first.
+static LAST_ASK: AtomicU64 = AtomicU64::new(0);
+static ON_THE_POLL: AtomicBool = AtomicBool::new(false);
+
+fn clock() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+/// The title's settings update ran: the test steps there.
+pub(super) fn title_asked() {
+    LAST_ASK.store(clock(), Relaxed);
+}
+
+/// From the input poll, many times a second. The test steps in the title's settings update
+/// ([`step`]); 0.5.12 showed a run where F12 was pressed and the test never began. When that
+/// update has not run for a second, the poll steps the test in its place (the steps only touch
+/// shared state), and says so in the log once.
+pub fn poll() {
+    if !abtest::on() || !(ASKED.load(Relaxed) || running()) {
+        return;
+    }
+    let now = clock();
+    let last = LAST_ASK.load(Relaxed);
+    if last != 0 && now.saturating_sub(last) < 1000 {
+        return;
+    }
+    static LAST_STEP: AtomicU64 = AtomicU64::new(0);
+    if now.saturating_sub(LAST_STEP.load(Relaxed)) < 16 {
+        return;
+    }
+    LAST_STEP.store(now, Relaxed);
+    if !ON_THE_POLL.swap(true, Relaxed) {
+        tracing::warn!(
+            title_asked_ms_ago = (last != 0).then(|| now - last),
+            "light test (F12): the title's settings update is not running, the input poll steps the test"
+        );
+    }
+    step();
 }
 
 /// Once a frame of the title's in a measuring run.
@@ -122,7 +168,7 @@ fn hold(turns: &[usize], at: usize) {
     let left = (turns.len() - at) * 5;
     overlay::show_test(
         "Testing the light programs. Stand still, hands off.",
-        &format!("About {}:{:02} left. F12 stops it.", left / 60, left % 60),
+        &format!("About {}:{:02} left. F12 or F10 > Vannum stops it.", left / 60, left % 60),
         at as f32 / turns.len() as f32,
     );
 }

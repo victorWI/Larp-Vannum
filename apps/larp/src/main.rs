@@ -294,7 +294,8 @@ fn main() -> Result<()> {
     let preset = preset::apply();
     #[cfg(windows)]
     tune_allocator();
-    larp_gpu::overlay::set_version(env!("CARGO_PKG_VERSION"));
+    // Larp-Vannum: the panels (F9, F10) name our version; VODKA's is in the log and the credits.
+    larp_gpu::overlay::set_version(env!("VANNUM_VERSION"));
     larp_core::logging::init();
     struct LogFlushGuard;
     impl Drop for LogFlushGuard {

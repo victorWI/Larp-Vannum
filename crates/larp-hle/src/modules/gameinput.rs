@@ -435,11 +435,14 @@ fn reload_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     if HELD.swap(held, Ordering::Relaxed) != held && held {
         // In a measuring run the key starts the settings' test.
         if larp_gpu::abtest::on() {
+            tracing::info!(running = crate::settings::test_running(), "F12: light test asked");
             crate::settings::start_test();
         } else {
+            tracing::info!("F12: streamed textures reloaded");
             larp_gpu::cardmem::ask_reload();
         }
     }
+    crate::settings::poll_test();
     keys.retain(|k| k.virtual_key != F12);
     keys
 }

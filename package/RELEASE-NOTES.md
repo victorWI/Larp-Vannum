@@ -1,5 +1,8 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.13 beta**: the light test starts again, and the in-game panels are Vannum's.
+  - **Light test**: in 0.5.12 F12 did not start it. It now also starts from F10 › Vannum › Light test, the log says when F12 is seen, and the test keeps going even if the game's settings update stops running.
+  - **F9 and F10 panels** show the Vannum mark, name and version in Vannum's colours instead of VODKA's.
 - **New in 0.5.12 beta**: Settings rebuilt around what you want to fix.
   - **Pages by goal**: Smoothness, Video memory, Picture, Camera & effects and Screen, then Vannum lab, controls and the launcher. Under each name: what it covers and, on its own line, how many settings you changed there.
   - **Video memory bar** on top of every goal page: how your card's memory is used, and what a choice would free or add while you point at it (VODKA's estimate).

@@ -42,7 +42,7 @@ use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Tar
 #[cfg(test)]
 pub(crate) use menu::first_binding_row;
 pub(crate) use menu::{BACK_PADS, BackPads, PAD_BACK, RESET, SCRIPT_BACK, input_with_pad_ids, pointer, suspend};
-pub use sweep::start_test;
+pub use sweep::{poll as poll_test, running as test_running, start_test};
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input,
     input_with_keys,
@@ -1492,6 +1492,7 @@ pub unsafe fn asking(manager: usize) {
     }
     let detail_waits = autodetail::frame();
     if larp_gpu::abtest::on() {
+        sweep::title_asked();
         sweep::step();
     }
     if !QUEUED.load(Ordering::Acquire) && !detail_waits {

@@ -18,56 +18,71 @@ fn centered(canvas: &mut Canvas, rect: Rect, label: &str, style: TextStyle, colo
     canvas.text(Point::new(x, y), &label, style, colour);
 }
 
-/// The VODKA mark, a rounded square `size` wide.
-pub fn logo(canvas: &mut Canvas, theme: &Theme, at: Point, size: f32) {
-    // Keep the two closed paths in the original SVG's coordinates.
-    enum Edge {
-        Line(i16, i16),
-        Quad(i16, i16, i16, i16),
-    }
-    use Edge::{Line, Quad};
-    const SQUARE: &[Edge] = &[
-        Line(588, 630), Quad(588, 545, 673, 545), Line(863, 545), Quad(948, 545, 948, 630),
-        Line(948, 823), Quad(948, 908, 863, 908), Line(673, 908), Quad(588, 908, 588, 823),
-    ];
-    const GLYPH: &[Edge] = &[
-        Line(622, 644), Quad(615, 621, 636, 621), Line(690, 621), Quad(708, 621, 715, 640),
-        Line(766, 780), Line(825, 655), Quad(852, 585, 916, 612), Quad(929, 619, 922, 632),
-        Quad(858, 618, 835, 671), Quad(882, 637, 907, 666), Quad(868, 655, 814, 716),
-        Quad(865, 681, 893, 696), Quad(853, 696, 798, 766), Quad(830, 734, 875, 732),
-        Line(818, 841), Quad(807, 861, 790, 861), Line(749, 861), Quad(721, 861, 708, 831),
-    ];
-    const STEPS: usize = 8;
+/// Larp-Vannum's mark (`launcher/src/brand.ts`), a V cut by two slanted lines, `size` wide:
+/// coral above the first cut, rose between, violet below, as the launcher's dusk gradient.
+pub fn logo(canvas: &mut Canvas, _theme: &Theme, at: Point, size: f32) {
     if !size.is_finite() || size <= 0.0 {
         return;
     }
-    // viewBox="588 545 360 363", centred in a square viewport.
-    let scale = size / 363.0;
-    let point = |x, y| Point::new(at.x + (f32::from(x) - 586.5) * scale, at.y + (f32::from(y) - 545.0) * scale);
-    let mut points = Vec::with_capacity(GLYPH.len() * STEPS);
-    for (path, colour) in [(SQUARE, theme.accent), (GLYPH, theme.on_accent)] {
-        points.clear();
-        let mut start = at;
-        for edge in path {
-            match *edge {
-                Line(x, y) => {
-                    start = point(x, y);
-                    points.push(start);
-                }
-                Quad(cx, cy, x, y) => {
-                    let control = point(cx, cy);
-                    let end = point(x, y);
-                    for i in 1..=STEPS {
-                        let t = i as f32 / STEPS as f32;
-                        let u = 1.0 - t;
-                        let quad = |a, b, c| u * u * a + 2.0 * u * t * b + t * t * c;
-                        points.push(Point::new(quad(start.x, control.x, end.x), quad(start.y, control.y, end.y)));
-                    }
-                    start = end;
-                }
-            }
+    // The launcher's SVG: viewBox="186 246 652 558", the V and its two cuts (each 24 high).
+    const V: [(f32, f32); 7] = [(190.0, 250.0), (350.0, 250.0), (512.0, 640.0), (674.0, 250.0), (834.0, 250.0), (585.0, 800.0), (439.0, 800.0)];
+    const SLOPE: f32 = (372.0 - 418.0) / 730.0;
+    let cut = |top: f32| move |x: f32| top + SLOPE * (x - 150.0);
+    let (first, second) = (cut(418.0), cut(546.0));
+    let scale = size / 652.0;
+    let top = at.y + (size - 558.0 * scale) / 2.0;
+    let place = |(x, y): (f32, f32)| Point::new(at.x + (x - 186.0) * scale, top + (y - 246.0) * scale);
+    let parts: [(Rgb, &dyn Fn(f32) -> f32, &dyn Fn(f32) -> f32); 3] = [
+        (Rgb::hex(0xff7a59), &|_| f32::NEG_INFINITY, &first),
+        (Rgb::hex(0xc768a6), &|x| first(x) + 24.0, &second),
+        (Rgb::hex(0x925cff), &|x| second(x) + 24.0, &|_| f32::INFINITY),
+    ];
+    for (colour, below, above) in parts {
+        let piece = clip(&clip(&V, |p| p.1 >= below(p.0)), |p| p.1 <= above(p.0));
+        if piece.len() >= 3 {
+            let points: Vec<Point> = piece.into_iter().map(place).collect();
+            canvas.polygon(&points, colour);
         }
-        canvas.polygon(&points, colour);
+    }
+}
+
+/// The part of `shape` on the side of a line where `keep` holds (Sutherland–Hodgman, one edge):
+/// the line is y = f(x), crossed where `keep` changes along an edge.
+fn clip(shape: &[(f32, f32)], keep: impl Fn((f32, f32)) -> bool) -> Vec<(f32, f32)> {
+    let mut out = Vec::with_capacity(shape.len() + 4);
+    for (i, &a) in shape.iter().enumerate() {
+        let b = shape[(i + 1) % shape.len()];
+        let (ka, kb) = (keep(a), keep(b));
+        if ka {
+            out.push(a);
+        }
+        if ka != kb {
+            // Bisect for the crossing: exact enough for a mark of a few dozen pixels.
+            let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+            for _ in 0..24 {
+                let mid = (lo + hi) / 2.0;
+                let p = (a.0 + (b.0 - a.0) * mid, a.1 + (b.1 - a.1) * mid);
+                if keep(p) == ka { lo = mid } else { hi = mid }
+            }
+            out.push((a.0 + (b.0 - a.0) * lo, a.1 + (b.1 - a.1) * lo));
+        }
+    }
+    out
+}
+
+/// A thin rule in the launcher's dusk gradient, coral to violet.
+pub fn dusk_rule(canvas: &mut Canvas, rect: Rect) {
+    const STOPS: [u32; 3] = [0xff7a59, 0xc768a6, 0x925cff];
+    let steps = 24;
+    let width = rect.width / steps as f32;
+    for i in 0..steps {
+        let t = i as f32 / (steps - 1) as f32;
+        let colour = if t < 0.58 {
+            Rgb::hex(STOPS[0]).mix(Rgb::hex(STOPS[1]), t / 0.58)
+        } else {
+            Rgb::hex(STOPS[1]).mix(Rgb::hex(STOPS[2]), (t - 0.58) / 0.42)
+        };
+        canvas.fill(Rect::new(rect.x + width * i as f32, rect.y, width + 0.5, rect.height), colour);
     }
 }
 

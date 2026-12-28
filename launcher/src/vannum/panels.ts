@@ -41,7 +41,7 @@ const STEPS: [string, string][] = [
   ['Turn on the test run', 'Use the switch here, then start the game from this launcher as usual.'],
   ['Play normally for 15 minutes', 'Drive through the city in daylight and at night. The launcher switches smooth frame pacing and the translator count by turns every few seconds and logs how even your frames were with each.'],
   ['Open the map and the phone twice', 'Wait until each has fully loaded, then close it. Late or frozen loads show up in the log.'],
-  ['Stand in a busy street and press F12', 'The light test tries each light setting for a few seconds and takes a picture of each. Stand still until it says it is done (about four minutes).'],
+  ['Stand in a busy street and start the light test', 'Press F12, or open F10 › Vannum › Light test › Start and close F10. It tries each light setting for a few seconds and takes a picture of each. Stand still until it says it is done (about four minutes).'],
   ['Drive fast for two minutes', 'Late textures and long frames are counted while you drive.'],
   ['Close the game and collect the logs', 'Press the button below. It makes vannum-logs.zip on your desktop, without your Windows user name. Send it in the chat.'],
 ]

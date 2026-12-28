@@ -185,6 +185,16 @@ fn setting(s: &State, item: Item) -> Setting {
 /// A Vannum switch's row, or the row that forgets the picks.
 fn vannum_setting(s: &State, i: usize) -> Setting {
     use larp_gpu::vannum;
+    if i == vannum::SWITCHES.len() + 1 {
+        let control = if !larp_gpu::abtest::on() {
+            Control::Fixed("Test run only".into())
+        } else if crate::settings::test_running() {
+            Control::Button("Stop".into())
+        } else {
+            Control::Button("Start".into())
+        };
+        return Setting { label: "Light test".into(), control, tag: Some("F12".into()), changed: false };
+    }
     let Some(switch) = vannum::SWITCHES.get(i) else {
         let text = if s.menu.armed { "Press again to reset" } else { "Reset" };
         return Setting { label: "Back to what Vannum recommends".into(), control: Control::Button(text.into()), tag: None, changed: false };
@@ -203,6 +213,15 @@ fn vannum_setting(s: &State, i: usize) -> Setting {
 
 fn vannum_info(i: usize) -> Info {
     use larp_gpu::vannum;
+    if i == vannum::SWITCHES.len() + 1 {
+        return Info {
+            title: "Light test".into(),
+            about: "Tries each light program for a few seconds while you stand still, and takes a picture of each. \
+                    The same as F12 in a test run. About four minutes."
+                .into(),
+            ..Info::default()
+        };
+    }
     let Some(switch) = vannum::SWITCHES.get(i) else {
         return Info {
             title: "Back to what Vannum recommends".into(),
