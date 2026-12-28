@@ -119,7 +119,7 @@ pub(crate) fn set_measure(larp_exe: PathBuf, on: bool) -> Reply<bool> {
         if on {
             std::fs::write(&file, "Measuring is on. The launcher's Test page or MEASURE-OFF.cmd turns it off.\r\n")
                 .with_context(|| format!("Writing {}", file.display()))?;
-            // A new test run starts at its first round (A, then B: one per start of the game).
+            // A new test run starts at its first round (A, B, C: one per start of the game).
             let _ = std::fs::remove_file(program_dir(&larp_exe)?.join("measure-round.txt"));
         } else if file.exists() {
             std::fs::remove_file(&file).with_context(|| format!("Removing {}", file.display()))?;

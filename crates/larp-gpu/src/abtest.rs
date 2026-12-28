@@ -56,6 +56,8 @@ static PRIMARY_CALL: OnceLock<fn(bool)> = OnceLock::new();
 static OBJECT_DIRECT: AtomicBool = AtomicBool::new(false);
 /// The switched factors, in the order of the log line; factor `k` flips every `2^k` reports.
 const FACTORS: usize = 4;
+/// Whether the factors are switched by turns (off since 0.5.16).
+const ROTATE: bool = false;
 
 /// Placement's way to move the frame's threads (`larp_hle::modules::placement`).
 pub fn on_primary_cores(set: fn(bool)) {
@@ -313,7 +315,10 @@ pub(crate) fn report() {
     // The next report's: factor k on in turns where bit k of the turn's number is set, and all
     // as VODKA has them while the light test runs.
     let next = turn + 1;
-    let bit = |k: usize| !testing && (next >> k) & 1 == 1;
+    // 0.5.16: nothing is switched while the player drives. In 0.5.15's turns with the recording
+    // raised and the title's threads on primary cores the game froze for two seconds and
+    // stuttered; the rounds of a test run (`apps/larp` `preset.rs`) compare starts instead.
+    let bit = |k: usize| ROTATE && !testing && (next >> k) & 1 == 1;
     debug_assert!(FACTORS == 4);
     LIST_LIMIT.store(if bit(0) { MORE_LISTS } else { crate::host::LATE_MOST }, Relaxed);
     RECORD_HIGH.store(bit(1), Relaxed);

@@ -1,5 +1,8 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.16 beta**: a calmer test run. Playing is the same as in 0.5.14 and 0.5.15.
+  - **Nothing switches while you play any more.** In 0.5.15's test the turns with the game's recording threads raised and its threads on primary cores froze the game for two seconds and made it stutter.
+  - **Three rounds, one per start**: A as you have it, B the game's submissions handed to a thread of ours, C the game's compute work on a queue of its own (async compute, which the launcher had off).
 - **New in 0.5.15 beta**: the test needs two starts instead of three, and no light test.
   - **Switched while you drive**, every few seconds: 384 lists in flight or 256, the game's recording threads raised or not, the game's threads on one hardware thread per core or spread, and buffer objects written straight to the card or queued (tried in 0.5.7 together with another change; now alone).
   - **Two rounds**: A as it is, B with the game's submissions handed to a thread of ours. Load the same save in both.

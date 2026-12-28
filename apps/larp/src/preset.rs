@@ -30,15 +30,18 @@ pub(crate) struct Preset {
     refused: Vec<String>,
     /// The round of a test run ([`ROUNDS`]).
     round: Option<char>,
+    /// A round's variables, set whatever the environment says.
+    forced: Vec<(String, String)>,
 }
 
 const FILE: &str = "vannum.ini";
 /// The starts of the game so far in a test run (the launcher removes it when the run is turned on).
 pub(crate) const ROUND_FILE: &str = "measure-round.txt";
 /// The rounds of a test run, one per start, in turn.
-const ROUNDS: [(char, &[(&str, &str)]); 2] = [
-    ('A', &[("LARP_OBJECT_DIRECT", "1")]),
-    ('B', &[("LARP_OBJECT_DIRECT", "1"), ("LARP_SUBMIT_AHEAD", "1")]),
+const ROUNDS: [(char, &[(&str, &str)]); 3] = [
+    ('A', &[]),
+    ('B', &[("LARP_SUBMIT_AHEAD", "1")]),
+    ('C', &[("LARP_ASYNC_COMPUTE", "1")]),
 ];
 /// While this file is beside the executable, the run is a measuring run:
 /// the card's time is summed by what ran and said in the log every few
@@ -132,21 +135,23 @@ impl Preset {
     /// A measuring run: the card's time by program (`crate::cardzones` in
     /// `larp-gpu`), under the names of `shader-names.tsv`.
     fn measure(&mut self, dir: &Path) {
-        // 0.5.15: two starts of the game in a test run, each with its own log
-        // (`vannum-measure-A.log`, `-B.log`), for the one thing that can only be chosen at a
-        // start: B hands the title's submissions to a thread of ours (`LARP_SUBMIT_AHEAD`). The
-        // rest is switched while the player drives (`larp_gpu::abtest`); the buffer objects'
-        // copies are made writable in place for that (`LARP_OBJECT_DIRECT`). The launcher starts
-        // the count again when the test run is turned on.
+        // 0.5.16: three starts of the game in a test run, each with its own log
+        // (`vannum-measure-A.log` and so on), for what can only be chosen at a start: A as the
+        // player has it, B the title's submissions handed to a thread of ours
+        // (`LARP_SUBMIT_AHEAD`), C the title's compute work on a compute queue of its own
+        // (`LARP_ASYNC_COMPUTE`). A round's choices win over the launcher's (its async compute
+        // switch sets `LARP_ASYNC_COMPUTE=0`). The launcher starts the count again when the test
+        // run is turned on. (0.5.15 switched four things while the player drove; with the
+        // recording raised and the title's threads on primary cores the game froze for two
+        // seconds, so nothing is switched while playing any more.)
         let file = dir.join(ROUND_FILE);
         let count: u32 = std::fs::read_to_string(&file).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
         let _ = std::fs::write(&file, (count + 1).to_string());
         let round = ROUNDS[(count as usize) % ROUNDS.len()];
         self.round = Some(round.0);
         for &(key, value) in round.1 {
-            if !self.vars.iter().any(|(k, _)| k == key) {
-                self.vars.push((key.into(), value.into()));
-            }
+            self.vars.retain(|(k, _)| k != key);
+            self.forced.push((key.into(), value.into()));
         }
         self.vars.retain(|(key, _)| key != "LARP_CARD_TIMES");
         self.vars.push(("LARP_CARD_TIMES".into(), "1".into()));
@@ -193,7 +198,7 @@ impl Preset {
             test_round = self.round.map(String::from),
             card_budget = self.card_budget,
             stream_budget = self.stream_budget,
-            variables = ?self.vars.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(),
+            variables = ?self.vars.iter().chain(&self.forced).map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(),
             "Larp-Vannum, built on VODKA: preset read (the environment and the command line win over it)"
         );
         for line in &self.refused {
@@ -223,6 +228,10 @@ pub(crate) fn apply() -> Preset {
     }
     for (key, value) in preset.missing(|key| std::env::var_os(key)) {
         // SAFETY: called first in `main`, before any other thread is started.
+        unsafe { std::env::set_var(key, value) };
+    }
+    for (key, value) in &preset.forced {
+        // SAFETY: as above.
         unsafe { std::env::set_var(key, value) };
     }
     preset
@@ -267,18 +276,23 @@ mod tests {
         let log = PathBuf::from(get(&p, "LARP_LOG_FILE").unwrap());
         assert!(log.ends_with("logs/vannum-measure-A.log"));
         assert_eq!(get(&p, "LARP_SUBMIT_AHEAD"), None);
+        assert!(p.forced.is_empty());
         std::fs::write(&log, "first").unwrap();
         let mut again = Preset::default();
         again.round = Some('A');
         again.logs(&dir, true);
         assert!(!log.exists());
         assert_eq!(std::fs::read_to_string(dir.join("logs/vannum-measure-A-previous.log")).unwrap(), "first");
-        assert_eq!(get(&p, "LARP_OBJECT_DIRECT").as_deref(), Some("1"));
-        // The next start is round B, then A again.
+        // The next starts are rounds B and C, then A again; their choices win over the launcher's.
+        let forced = |p: &Preset, key: &str| p.forced.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
         let mut b = Preset::default();
         b.measure(&dir);
         assert_eq!(b.round, Some('B'));
-        assert_eq!(get(&b, "LARP_SUBMIT_AHEAD").as_deref(), Some("1"));
+        assert_eq!(forced(&b, "LARP_SUBMIT_AHEAD").as_deref(), Some("1"));
+        let mut c = Preset::parse("LARP_ASYNC_COMPUTE = 0");
+        c.measure(&dir);
+        assert_eq!((c.round, forced(&c, "LARP_ASYNC_COMPUTE").as_deref()), (Some('C'), Some("1")));
+        assert_eq!(get(&c, "LARP_ASYNC_COMPUTE"), None);
         let mut a = Preset::default();
         a.measure(&dir);
         assert_eq!(a.round, Some('A'));
