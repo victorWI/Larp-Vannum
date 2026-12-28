@@ -21575,7 +21575,11 @@ fn buffers() -> u32 {
         *NATIVE.get_or_init(|| {
             let asked = std::env::var("LARP_SWAPCHAIN_BUFFERS").ok();
             // `LARP_FRAME_OVERLAP`: a buffer more where none is asked for (`crate::overlap`).
-            crate::overlap::native_buffers(asked.is_some(), parse_swapchain_buffers(asked.as_deref()))
+            // A count only counts as asked when it reads as one; with frame generation or a present
+            // limit set by hand the limit is not ours to raise, so neither is the buffer count.
+            let asked_count = asked.as_deref().and_then(|v| v.trim().parse::<u32>().ok()).is_some();
+            let fixed = crate::xefg::on() || std::env::var_os("LARP_PRESENT_MAX_INFLIGHT").is_some();
+            crate::overlap::native_buffers(asked_count || fixed, parse_swapchain_buffers(asked.as_deref()))
         })
     }
 }

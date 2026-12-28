@@ -78,7 +78,7 @@ pub(crate) fn flips_drained() {
     if on() && !SAID.swap(true, Relaxed) {
         tracing::info!(
             "frame overlap (LARP_FRAME_OVERLAP): presents are held to whole refreshes, and after each the flips are \
-             drained to one queued: the card cannot fall a frame behind while that lasts"
+             drained to one queued: fewer flips wait while that lasts, so the overlap gains less"
         );
     }
 }
@@ -151,6 +151,10 @@ pub(crate) fn report(frames: f64) {
     let [ln, lus, llong] = LIST_WAITS.each_ref().map(|c| c.swap(0, Relaxed));
     let refused = REFUSED.swap(0, Relaxed);
     if presents.iter().sum::<u64>() == 0 {
+        // Tables refused while no present was counted still have to be said.
+        if refused > 0 {
+            tracing::warn!(refused, "frame overlap: tables refused for want of dynamic descriptor slots (must be 0)");
+        }
         return;
     }
     let ms = |us: u64| us as f64 / 1e3 / frames;
@@ -158,8 +162,8 @@ pub(crate) fn report(frames: f64) {
         "frame overlap (LARP_FRAME_OVERLAP {}; LARP_CARD_TIMES), per frame over {frames:.0} frames: presents made while the \
          card still ran the frame before {:.1} % ({} with one earlier present unfinished, {} with two or more, {} with none); \
          the present limit ({} unfinished at most, 0: none) held the title {:.2} ms in {:.2} waits, the longest {:.2} ms; the list limit ({} host lists) {:.2} ms in \
-         {:.2} waits, the longest {:.2} ms; {} tables refused for want of dynamic descriptor slots (each a draw left \
-         out; must be 0), {} swap chain buffers",
+         {:.2} waits, the longest {:.2} ms; {} tables refused for want of dynamic descriptor slots (a draw or a copy \
+         left out; must be 0), {} swap chain buffers",
         if on() { "on" } else { "off" },
         ahead_share(presents),
         presents[1],
