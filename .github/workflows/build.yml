@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: Slower build with full optimisation, for a version to keep
+        description: Full optimisation (a push to main always has it)
         type: boolean
         default: false
 
@@ -44,7 +44,10 @@ jobs:
           if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
       - name: Build and pack
         env:
-          VANNUM_FAST: ${{ inputs.full && '' || '1' }}
+          # Larp-Vannum 0.5.14: a release is built as VODKA's published builds are (fat LTO, one
+          # codegen unit); until 0.5.13 every release had the quick test build. Only a build
+          # started by hand without "full" is quick.
+          VANNUM_FAST: ${{ github.event_name == 'workflow_dispatch' && !inputs.full && '1' || '' }}
         run: .\scripts\package-vannum.ps1
       - name: Check the package
         run: |

@@ -61,6 +61,7 @@ mockIPC((cmd, args: any) => {
     case 'set_vannum_switch': { const s = (switches as any[]).find(x => x.key === args.key); s.value = args.value; s.chosen = true; return switches }
     case 'measure_state': return measuring
     case 'set_measure': measuring = args.on; return measuring
+    case 'measure_starts': return 1
     case 'list_extra_backups': return extra
     case 'backup_saves_extra': {
       const b = { name: 'Saves 2026-12-26 12-00-00', path: 'C:\\Vannum\\save-backups\\Saves 2026-12-26 12-00-00', created: Date.now() / 1000, slots: 3, bytes: 41_000_000 }

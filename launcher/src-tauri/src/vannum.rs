@@ -104,6 +104,14 @@ pub(crate) fn measure_state(larp_exe: PathBuf) -> Reply<bool> {
     reply(program_dir(&larp_exe).map(|dir| dir.join(MEASURE).is_file()))
 }
 
+/// How many starts of the game the test run has had (its rounds A, B, C go in turn).
+#[tauri::command]
+pub(crate) fn measure_starts(larp_exe: PathBuf) -> Reply<u32> {
+    reply(program_dir(&larp_exe).map(|dir| {
+        std::fs::read_to_string(dir.join("measure-round.txt")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0)
+    }))
+}
+
 #[tauri::command]
 pub(crate) fn set_measure(larp_exe: PathBuf, on: bool) -> Reply<bool> {
     reply((|| {
@@ -111,6 +119,8 @@ pub(crate) fn set_measure(larp_exe: PathBuf, on: bool) -> Reply<bool> {
         if on {
             std::fs::write(&file, "Measuring is on. The launcher's Test page or MEASURE-OFF.cmd turns it off.\r\n")
                 .with_context(|| format!("Writing {}", file.display()))?;
+            // A new test run starts at its first round (A, B, C: one per start of the game).
+            let _ = std::fs::remove_file(program_dir(&larp_exe)?.join("measure-round.txt"));
         } else if file.exists() {
             std::fs::remove_file(&file).with_context(|| format!("Removing {}", file.display()))?;
         }

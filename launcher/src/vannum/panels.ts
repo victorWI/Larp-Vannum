@@ -37,13 +37,12 @@ export function renderBackupFolder(): string {
 }
 
 const STEPS: [string, string][] = [
-  ['Back up and check two settings', 'Press “Back up saves now” on Play. In Settings, Video memory should show Texture memory at 2.4 GB and Smoothness should show Frame generation off.'],
-  ['Turn on the test run', 'Use the switch here, then start the game from this launcher as usual.'],
-  ['Play normally for 15 minutes', 'Drive through the city in daylight and at night. The launcher switches smooth frame pacing and the translator count by turns every few seconds and logs how even your frames were with each.'],
-  ['Open the map and the phone twice', 'Wait until each has fully loaded, then close it. Late or frozen loads show up in the log.'],
-  ['Stand in a busy street and start the light test', 'Press F12, or open F10 › Vannum › Light test › Start and close F10. It tries each light setting for a few seconds and takes a picture of each. Stand still until it says it is done (about four minutes).'],
-  ['Drive fast for two minutes', 'Late textures and long frames are counted while you drive.'],
-  ['Close the game and collect the logs', 'Press the button below. It makes vannum-logs.zip on your desktop, without your Windows user name. Send it in the chat.'],
+  ['Back up and get ready', 'Press “Back up saves now” on Play. Pick one drive of about five minutes through busy streets that you can repeat exactly, for example a loop of blocks downtown.'],
+  ['Turn on the test run', 'Use the switch here. The game will start three times, each a little differently: round A, B and C.'],
+  ['Round A: start the game and drive the loop', 'Start from this launcher, load your save, wait 30 seconds after the world appears, then drive your loop once. Then open the map and the phone once each.'],
+  ['Stand in a busy street and run the light test', 'Press F12 (or F10 › Vannum › Light test › Start) and stand still until it says it is done, about four minutes. Then close the game.'],
+  ['Rounds B and C: the same again', 'Start the game again and do the same drive, map, phone and light test: that is round B. Then once more for round C. Tell me if anything looks wrong in B or C (glitches, vanishing cars, crashes).'],
+  ['Collect the logs', 'Close the game, then press the button below. It makes vannum-logs.zip on your desktop, without your Windows user name. Send it in the chat.'],
 ]
 
 export function renderTestPanel(): string {
@@ -55,7 +54,8 @@ export function renderTestPanel(): string {
         <span class="switch-track"><span class="switch-thumb"></span></span><span>${on ? 'Measuring on' : 'Measuring off'}</span>
       </button>
     </div>
-    <p class="vcard-text">One session gathers everything: frame times and how even they are, frame pacing on and off, the card's time per program, video memory every ten seconds, late textures, long-frame causes, the disk cache and your PC's facts. It costs a few percent fps while on.</p>
+    <p class="vcard-text">Three starts of the game, each a little differently, with frame times, the card's time per program, where the game's threads wait, how busy each kind of thread keeps the processor, video memory, late textures and your PC's facts. It costs a few percent fps while on.</p>
+    ${on ? `<p class="vcard-text"><b>Next start: round ${'ABC'[state.measureStarts % 3]}</b> of 3${state.measureStarts >= 3 ? ' (all three done; collect the logs)' : ''}.</p>` : ''}
     <ol class="steps">${STEPS.map(([head, text], i) => `<li class="step"><span class="step-n">${i + 1}</span><div><strong>${esc(head)}</strong><p>${esc(text)}</p></div></li>`).join('')}</ol>
     <div class="vcard-actions">
       <button type="button" class="btn primary" data-vannum="collect-logs"${state.logsBusy ? ' disabled' : ''}>${state.logsBusy ? 'Collecting…' : 'Collect logs'}</button>

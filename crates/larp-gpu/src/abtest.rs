@@ -3,7 +3,14 @@
 //! card's times, about five seconds. One drive then says what each is worth on this card, in
 //! the same places and the same light, where two drives never are the same.
 //!
-//! 0.5.11 switches two things, in four turns so each is seen with and without the other:
+//! 0.5.14 switches two other things, in four turns: the most host lists in flight before the
+//! title's submissions wait (256, VODKA's, against 384: most long frames of 0.5.13 waited
+//! there) and the title's recording threads raised to the highest priority while they record
+//! (`LARP_RECORD_PRIORITY`, `larp_hle::modules::placement`). Frame pacing stays as the player
+//! has it and the translators at 8: 0.5.13's run found pacing clearly smoother and 12
+//! translators worth nothing. Each report also gives each render phase's recording time.
+//!
+//! 0.5.11 switched two things, in four turns so each is seen with and without the other:
 //! VODKA 0.9.0's smooth frame pacing (`crate::frame::set_frame_pacing`), and 12 threads
 //! translating the title's lists against the usual 8 (`crate::list::thin::try_more`), where
 //! the processor has 16. Each report also says how even its frames were ([`Spacing`]): pacing
@@ -23,11 +30,77 @@
 //! while it runs both choices stay as they are set and each report says what was tried.
 //! `scripts/ab_report.py` reads both.
 
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 /// Whether the frames of this report had more translators (`crate::list::thin::try_more`).
 static MORE_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The most host lists in flight (`crate::host`), switched by turns in a measuring run.
+static LIST_LIMIT: AtomicUsize = AtomicUsize::new(crate::host::LATE_MOST);
+/// The recording threads at the highest priority, switched by turns in a measuring run.
+static RECORD_HIGH: AtomicBool = AtomicBool::new(false);
+/// The more lists tried against [`crate::host::LATE_MOST`].
+const MORE_LISTS: usize = 384;
+
+/// The most host lists in flight before the title's submissions wait.
+pub(crate) fn list_limit() -> usize {
+    LIST_LIMIT.load(Relaxed)
+}
+
+/// In a measuring run, whether the title's recording threads are raised now; `None` otherwise
+/// (then `LARP_RECORD_PRIORITY` says).
+pub fn record_priority() -> Option<bool> {
+    on().then(|| RECORD_HIGH.load(Relaxed))
+}
+
+/// Each render phase's recording time since the last report, by the phase's number.
+static PHASE_US: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
+static PHASE_CALLS: [AtomicU32; 256] = [const { AtomicU32::new(0) }; 256];
+static PHASE_NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
+
+/// The phases' names, by number (`apps/larp`'s hook of the title's phase calls).
+pub fn phase_names(names: Vec<&'static str>) {
+    let _ = PHASE_NAMES.set(names);
+}
+
+/// One recording of phase `id`, `us` long, on whatever thread recorded it.
+pub fn phase_ran(id: u32, us: u64) {
+    if let Some(slot) = PHASE_US.get(id as usize) {
+        slot.fetch_add(us, Relaxed);
+        PHASE_CALLS[id as usize].fetch_add(1, Relaxed);
+    }
+}
+
+/// The phases' line: recording ms a frame (threads added up), the heaviest first.
+fn phase_line(frames: usize) {
+    if frames == 0 {
+        return;
+    }
+    let mut all: Vec<(u64, u32, usize)> = (0..256)
+        .map(|i| (PHASE_US[i].swap(0, Relaxed), PHASE_CALLS[i].swap(0, Relaxed), i))
+        .filter(|p| p.1 > 0)
+        .collect();
+    if all.is_empty() {
+        return;
+    }
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    let per = |us: u64| us as f64 / 1000.0 / frames as f64;
+    let total: u64 = all.iter().map(|p| p.0).sum();
+    let names = PHASE_NAMES.get();
+    let list = all
+        .iter()
+        .take(14)
+        .map(|&(us, calls, id)| {
+            let name = names.and_then(|n| n.get(id)).copied().map_or_else(|| format!("phase {id}"), str::to_owned);
+            format!("{name} {:.2} ({:.1})", per(us), calls as f64 / frames as f64)
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    tracing::info!(
+        "the title's render phases (LARP_AB_TEST), recording ms a frame, threads added up (calls a frame):          all {:.2}; {list}",
+        per(total)
+    );
+}
 /// The frame pacing the player has, read at the first report and given back while the light
 /// test runs.
 static PLAYER_PACING: OnceLock<bool> = OnceLock::new();
@@ -188,7 +261,11 @@ pub(crate) fn report() {
             jitter_ms = %format!("{:.2}", s.jitter_ms),
             "light test (F12): the frames of this report ran with"
         ),
+        // The two switched first: `scripts/ab_report.py` takes the first as switched every turn
+        // and the second every second turn.
         None => tracing::info!(
+            more_lists = list_limit() > crate::host::LATE_MOST,
+            record_priority = RECORD_HIGH.load(Relaxed),
             frame_pacing = pacing,
             more_translators = more,
             frames = s.frames,
@@ -205,15 +282,18 @@ pub(crate) fn report() {
             "a/b test (LARP_AB_TEST): the frames of this report ran with"
         ),
     }
-    // The next report's, in four turns (pacing every turn, translators every second turn),
-    // and as the player has it while the light test runs.
+    phase_line(s.frames);
+    // The next report's, in four turns (more lists every turn, the raised recording every
+    // second turn), and as VODKA has them while the light test runs.
     let next = turn + 1;
-    let (pace, more_next) = if testing { (player, false) } else { (next % 2 == 1, (next / 2) % 2 == 1) };
-    if pace != pacing {
-        crate::frame::set_frame_pacing(pace);
+    let (lists, high) = if testing { (false, false) } else { (next % 2 == 1, (next / 2) % 2 == 1) };
+    LIST_LIMIT.store(if lists { MORE_LISTS } else { crate::host::LATE_MOST }, Relaxed);
+    RECORD_HIGH.store(high, Relaxed);
+    if pacing != player {
+        crate::frame::set_frame_pacing(player);
     }
-    if crate::host::host().is_some() && crate::list::try_more_translators(more_next) {
-        MORE_NOW.store(more_next, Relaxed);
+    if more && crate::host::host().is_some() && crate::list::try_more_translators(false) {
+        MORE_NOW.store(false, Relaxed);
     }
 }
 

@@ -1277,6 +1277,24 @@ extern "system" fn phase_invoke(phase: usize) -> u64 {
     // SAFETY: the address the detour stored, of the function's moved start.
     let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(PHASE_INVOKE.load(Ordering::Acquire)) };
     let record = || larp_hle::modules::placement::with_recording_priority(|| original(phase));
+    // Larp-Vannum: in a measuring run each phase's recording time, by phase (`larp_gpu::abtest`).
+    if larp_gpu::abtest::on() {
+        // SAFETY: the title's record of the phase, which it is about to read.
+        let id = unsafe { ((phase + PHASE_ID.load(Ordering::Relaxed)) as *const u32).read_unaligned() };
+        let began = std::time::Instant::now();
+        let result = if larp_tracy::ON {
+            let names = PHASE_NAMES.get().and_then(|names| names.get(id as usize)).copied();
+            let _zone = larp_tracy::Zone::named(names.map_or("title records a phase", |n| n.1));
+            let before = larp_hle::cardzones::title_records(names.map(|n| n.0));
+            let result = record();
+            larp_hle::cardzones::title_records(before);
+            result
+        } else {
+            record()
+        };
+        larp_gpu::abtest::phase_ran(id, began.elapsed().as_micros() as u64);
+        return result;
+    }
     if !larp_tracy::ON {
         return record();
     }
@@ -1294,15 +1312,19 @@ extern "system" fn phase_invoke(phase: usize) -> u64 {
 /// Call before the title runs.
 pub fn render_phases(blake3_hex: &str, base: usize) {
     let priority = larp_hle::modules::placement::recording_priority_enabled();
-    if !larp_tracy::ON && !priority {
+    let measuring = larp_gpu::abtest::on();
+    if !larp_tracy::ON && !priority && !measuring {
         return;
     }
     let Some(phases) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.render_phases) else {
         tracing::warn!(priority, "hook: no render phase hook for this build");
         return;
     };
-    if larp_tracy::ON {
+    if larp_tracy::ON || measuring {
         name_phases(phases);
+    }
+    if measuring {
+        larp_gpu::abtest::phase_names(PHASE_NAMES.get().map(|n| n.iter().map(|n| n.0).collect()).unwrap_or_default());
     }
     let f = phases.invoke;
     // SAFETY: the table is for this exact image (its hash), mapped at

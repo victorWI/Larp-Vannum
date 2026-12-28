@@ -40,6 +40,7 @@ export async function loadMeasuring(): Promise<void> {
   if (!exe()) return
   try {
     state.measuring = await invoke<boolean>('measure_state', { larpExe: exe() })
+    state.measureStarts = await invoke<number>('measure_starts', { larpExe: exe() })
   } catch {
     state.measuring = undefined
   }
@@ -48,6 +49,7 @@ export async function loadMeasuring(): Promise<void> {
 export async function setMeasuring(on: boolean): Promise<void> {
   try {
     state.measuring = await invoke<boolean>('set_measure', { larpExe: exe(), on })
+    if (on) state.measureStarts = 0
     setNotice(on
       ? 'Test run is on: the next game start measures and writes logs/vannum-measure.log.'
       : 'Test run is off: the next start plays normally.')

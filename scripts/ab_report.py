@@ -23,6 +23,8 @@ NAMES = {
     "spread_updates": "spread updates",
     "more_translators": "12 list translators (against 8)",
     "frame_pacing": "smooth frame pacing",
+    "more_lists": "384 lists in flight (against 256)",
+    "record_priority": "recording threads at highest priority",
 }
 NUM = re.compile(r"\b(p95_ms|p99_ms|jitter_ms|zigzag|hitches|max_ms)=([\d.]+)")
 # How even the frames were, from 0.5.11 on (none before).
@@ -105,7 +107,7 @@ def ab(rows, names):
             print(f"{name}: on all the time, nothing to compare\n")
             continue
         if not any(r["state"][which] for r in good):
-            print(f"{name}: never on (direct writes need a newer Windows 11 and Smart Access Memory)\n")
+            print(f"{name}: never on in this run, nothing to compare\n")
             continue
         print(f"{name} on, against off (ms a frame or counts, below 0 is better):")
         keys = ("frame", *[k for k in SPACING if all(k in r for r in good)], "card work", *GROUPS)
@@ -151,10 +153,35 @@ def settings(rows):
         print(f"  {change:+6.2f} ± {noise:.2f} of {before:.1f}  {name}   {saves}")
 
 
+def rounds(paths):
+    """0.5.14: one log per start of a test run (rounds A, B, C). The world's reports of each,
+    side by side: what can only be chosen at a start is compared here."""
+    print("Rounds, the world's reports of each start (ms a frame; card busy = its work, idle = its waits):")
+    for path in paths:
+        rows, _ = read(path)
+        good = [r for r in rows if r]
+        if len(good) < 6:
+            print(f"  {path}: too few reports ({len(good)})")
+            continue
+        frame = statistics.median(r["frame"] for r in good)
+        work = statistics.median(r["card work"] for r in good)
+        idle = statistics.median(r["idle between lists"] for r in good)
+        p99 = statistics.median(r["p99_ms"] for r in good if "p99_ms" in r) if any("p99_ms" in r for r in good) else float("nan")
+        draws = statistics.median(r["draws"] for r in good)
+        print(f"  {path}: {len(good)} reports, frame {frame:.1f} ms ({1000 / frame:.0f} fps), p99 {p99:.1f}, "
+              f"card queue {work:.1f} ms, {idle:.1f} of it idle between lists, {draws:.0f} draws")
+    print()
+
+
 def main():
-    rows, names = read(sys.argv[1])
-    ab(rows, names)
-    settings(rows)
+    if len(sys.argv) > 2:
+        rounds(sys.argv[1:])
+    for path in sys.argv[1:]:
+        if len(sys.argv) > 2:
+            print(f"== {path}")
+        rows, names = read(path)
+        ab(rows, names)
+        settings(rows)
 
 
 main()

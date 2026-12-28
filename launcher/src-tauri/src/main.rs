@@ -778,6 +778,7 @@ fn main() {
             save_import::commands::open_extra_backups,
             vannum::system_profile,
             vannum::measure_state,
+            vannum::measure_starts,
             vannum::set_measure,
             vannum::collect_logs,
             vannum::open_containing,

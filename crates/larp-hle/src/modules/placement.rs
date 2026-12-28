@@ -956,7 +956,9 @@ fn priority_opt_in(value: Option<&str>) -> bool {
 /// so the runner scopes the boost to the title's actual render phases.
 pub fn recording_priority_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| priority_opt_in(std::env::var("LARP_RECORD_PRIORITY").ok().as_deref()))
+    // Larp-Vannum: a measuring run switches it by turns (`larp_gpu::abtest`).
+    larp_gpu::abtest::record_priority()
+        .unwrap_or_else(|| *ON.get_or_init(|| priority_opt_in(std::env::var("LARP_RECORD_PRIORITY").ok().as_deref())))
 }
 
 /// Preserve the title's priority cap and any priority change during a phase.

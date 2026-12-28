@@ -129,6 +129,8 @@ class LauncherState {
   // F10 > Vannum's switches.
   system: SystemProfile | undefined
   measuring: boolean | undefined
+  /** Starts of the game in this test run so far (rounds A, B, C in turn). */
+  measureStarts = 0
   extraBackups: ExtraBackup[] | undefined
   extraBusy = false
   logsZip = ''

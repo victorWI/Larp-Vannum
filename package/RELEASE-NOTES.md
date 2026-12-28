@@ -1,5 +1,10 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.14 beta**: built for speed and a test in three rounds.
+  - **Fully optimised build**: until now every Vannum release had the quick test build (thin LTO). 0.5.14 is built the way VODKA builds its releases, which mostly helps the processor side, where your frames are limited.
+  - **Test run in three rounds**: each start of the game in a test run is a round with its own log. A is as it is. B hands the game's submissions to a thread of ours, so the game's render thread does not wait while its lists are translated (VODKA's `LARP_SUBMIT_AHEAD`). C is B plus the game's threads kept on one hardware thread per core (`LARP_CORES=primary`).
+  - **Switched by turns while you play**: 384 lists in flight instead of 256 (most long frames waited there), and the game's recording threads at the highest priority while they record.
+  - **New in the logs**: how busy each kind of thread keeps the processor, where the game's submissions waited, and how long each of the game's render phases takes to record.
 - **New in 0.5.13 beta**: the light test starts again, and the in-game panels are Vannum's.
   - **Light test**: in 0.5.12 F12 did not start it. It now also starts from F10 › Vannum › Light test, the log says when F12 is seen, and the test keeps going even if the game's settings update stops running.
   - **F9 and F10 panels** show the Vannum mark, name and version in Vannum's colours instead of VODKA's.
