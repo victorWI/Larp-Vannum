@@ -140,7 +140,7 @@ impl Preset {
         // (`vannum-measure-A.log` and so on), for what can only be chosen at a start: A as the
         // player has it, B the title's submissions handed to a thread of ours
         // (`LARP_SUBMIT_AHEAD`), C the title's compute work on a compute queue of its own
-        // (`LARP_ASYNC_COMPUTE`). A round's choices win over the launcher's (its async compute
+        // (`LARP_ASYNC_COMPUTE`), D frame overlap (`LARP_FRAME_OVERLAP`). A round's choices win over the launcher's (its async compute
         // switch sets `LARP_ASYNC_COMPUTE=0`). The launcher starts the count again when the test
         // run is turned on. (0.5.15 switched four things while the player drove; with the
         // recording raised and the title's threads on primary cores the game froze for two
