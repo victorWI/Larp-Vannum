@@ -6,16 +6,24 @@ Runs upstream's own release script for the build and its checks, then adds
 this fork's preset, first-run settings and Americas Launcher support.
 .PARAMETER SkipBuild
 Packs the builds already made from this commit.
+.PARAMETER PgoProfdata
+A merged profile of the tester's play to optimise vodka.exe for (scripts/PGO.md).
+.PARAMETER ProfileGenerate
+An instrumented vodka.exe that counts what it runs, to make that profile (scripts/PGO.md).
 #>
 [CmdletBinding()]
-param([switch]$SkipBuild)
+param([switch]$SkipBuild, [string]$PgoProfdata, [switch]$ProfileGenerate)
 
 $ErrorActionPreference = 'Stop'
 $repo = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
 $version = (Get-Content -Raw -LiteralPath (Join-Path $repo 'VANNUM_VERSION')).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "VANNUM_VERSION must be X.Y.Z, not '$version'." }
 
-& (Join-Path $PSScriptRoot 'build-release.ps1') -SkipInstaller -SkipBuild:$SkipBuild
+# Passed on only when given: build-release.ps1 refuses them beside -SkipBuild.
+$pgo = @{}
+if ($PgoProfdata) { $pgo.PgoProfdata = $PgoProfdata }
+if ($ProfileGenerate) { $pgo.ProfileGenerate = $true }
+& (Join-Path $PSScriptRoot 'build-release.ps1') -SkipInstaller -SkipBuild:$SkipBuild @pgo
 
 $dist = Join-Path $repo 'dist'
 $base = Join-Path $dist 'vodka-win64'

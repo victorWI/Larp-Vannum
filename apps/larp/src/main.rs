@@ -294,8 +294,16 @@ fn main() -> Result<()> {
     let preset = preset::apply();
     #[cfg(windows)]
     tune_allocator();
+    // Larp-Vannum: only an instrumented build for profile-guided optimisation (scripts/PGO.md).
+    #[cfg(feature = "pgo-flush")]
+    preset::count_profile();
     // Larp-Vannum: the panels (F9, F10) name our version; VODKA's is in the log and the credits.
-    larp_gpu::overlay::set_version(env!("VANNUM_VERSION"));
+    // An instrumented build (scripts/PGO.md) says so there, so it is not taken for a release.
+    larp_gpu::overlay::set_version(if cfg!(feature = "pgo-flush") {
+        concat!(env!("VANNUM_VERSION"), " profile build")
+    } else {
+        env!("VANNUM_VERSION")
+    });
     larp_core::logging::init();
     struct LogFlushGuard;
     impl Drop for LogFlushGuard {

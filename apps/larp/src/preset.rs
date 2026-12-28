@@ -204,11 +204,61 @@ impl Preset {
         for line in &self.refused {
             tracing::warn!(line, "{FILE}: line not understood, ignored");
         }
+        #[cfg(feature = "pgo-flush")]
+        if let Some(dir) = exe_dir() {
+            // The C runtime opens the file by a narrow name: other letters may not reach it.
+            let file = profile_file(&dir);
+            let plain_ascii = file.to_str().is_some_and(|f| f.is_ascii());
+            tracing::warn!(
+                file = %file.display(),
+                plain_ascii,
+                "instrumented build: slow, counts what runs (scripts/PGO.md)"
+            );
+        }
     }
 }
 
 fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(Path::to_owned)
+}
+
+/// Where an instrumented build (`build-release.ps1 -ProfileGenerate`, scripts/PGO.md) keeps
+/// its counts: `logs` beside the executable, for `collect-logs.ps1`. With `%m` every start of
+/// the same build adds to one file (the runtime locks it), so a long play stays one file.
+#[cfg(any(test, feature = "pgo-flush"))]
+fn profile_file(dir: &Path) -> PathBuf {
+    dir.join("logs").join("vodka-%m.profraw")
+}
+
+/// An instrumented build: names [`profile_file`] and writes the counts there every half
+/// minute. `LLVM_PROFILE_FILE` cannot do it, as the runtime reads it before `main`, and the
+/// runtime's own write at exit never comes for a game, which ends with `ExitProcess` or
+/// `TerminateProcess` (`larp_hle` lifecycle). Each write adds to the file, so the counts start
+/// again from nothing after it. (VODKA's `run.rs` wrote without that, counting early play twice.)
+/// Call after the variables are set and the allocator is tuned: it starts a thread.
+#[cfg(feature = "pgo-flush")]
+pub(crate) fn count_profile() {
+    use std::ffi::{CString, c_char, c_int};
+    // compiler-rt's profile runtime, linked in by `-C profile-generate`.
+    unsafe extern "C" {
+        fn __llvm_profile_set_filename(pattern: *const c_char);
+        fn __llvm_profile_write_file() -> c_int;
+        fn __llvm_profile_reset_counters();
+    }
+    let Some(dir) = exe_dir() else { return };
+    let _ = std::fs::create_dir_all(dir.join("logs"));
+    let Some(file) = profile_file(&dir).to_str().and_then(|f| CString::new(f).ok()) else { return };
+    // SAFETY: a valid C string, which the runtime copies.
+    unsafe { __llvm_profile_set_filename(file.as_ptr()) };
+    let _ = std::thread::Builder::new().name("larp: profile counts".into()).spawn(|| {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            // SAFETY: the runtime's own calls. A failed write keeps the counts for the next.
+            if unsafe { __llvm_profile_write_file() } == 0 {
+                unsafe { __llvm_profile_reset_counters() };
+            }
+        }
+    });
 }
 
 /// Reads the preset and sets its variables. The first thing `main` does:
@@ -313,6 +363,15 @@ mod tests {
         p.choices(&vannum::parse("LARP_VANNUM = 0\nLARP_HEAP_DIRECT = 1"));
         assert_eq!((p.card_budget, p.stream_budget), (None, None));
         assert_eq!(p.vars, [("LARP_VANNUM".to_owned(), "0".to_owned())]);
+    }
+
+    #[test]
+    fn an_instrumented_build_counts_into_one_file_in_the_logs() {
+        let file = profile_file(Path::new("C:/Vannum"));
+        assert!(file.starts_with("C:/Vannum/logs"));
+        // `%m` (one file for every start of the build), and the name `collect-logs.ps1` takes.
+        let name = file.file_name().and_then(|n| n.to_str()).unwrap();
+        assert!(name.contains("%m") && !name.contains("%p") && name.ends_with(".profraw"));
     }
 
     #[test]

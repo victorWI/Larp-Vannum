@@ -25,6 +25,7 @@ function Copy-Clean($from, $name) {
 
 try {
     $found = 0
+    $counts = @()
     $logs = Join-Path $here 'logs'
     if (Test-Path -LiteralPath $logs) {
         foreach ($log in Get-ChildItem -LiteralPath $logs -Filter 'vannum-*.log') { Copy-Clean $log.FullName $log.Name; $found++ }
@@ -34,6 +35,14 @@ try {
             $to = Join-Path $temp 'test-pictures'
             New-Item -ItemType Directory -Path $to -Force | Out-Null
             Get-ChildItem -LiteralPath $pictures -Filter '*.png' | Copy-Item -Destination $to
+        }
+        # What a profile build ran (scripts/PGO.md), as it is: binary, and no paths in it. Dated, as
+        # each zip carries different counts under the same file name.
+        $counts = @(Get-ChildItem -LiteralPath $logs -Filter '*.profraw' -File)
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        foreach ($file in $counts) {
+            try { Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $temp "profile-$stamp-$($file.Name)") }
+            catch { throw "Close the game, then run this again: $($file.Name) is in use." }
         }
     }
     # The LarpCity run of MEASURE-LARPCITY.cmd, to compare with.
@@ -58,6 +67,7 @@ try {
         }
     }
     $facts = @("Collected $(Get-Date -Format s)", "Logs: $found")
+    if ($counts) { $facts += "Profile counts: $($counts.Count), $([math]::Round(($counts | Measure-Object Length -Sum).Sum / 1MB)) MB" }
     try {
         $os = Get-CimInstance Win32_OperatingSystem
         $facts += "Windows: $($os.Caption) $($os.BuildNumber)"
@@ -104,6 +114,18 @@ try {
 
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
     Compress-Archive -Path (Join-Path $temp '*') -DestinationPath $zip
+    if ($counts) {
+        # In the zip now: set aside, so the next zip has only the counts that come after.
+        $sent = Join-Path $logs 'profile-sent'
+        New-Item -ItemType Directory -Path $sent -Force | Out-Null
+        foreach ($file in $counts) {
+            try { Move-Item -LiteralPath $file.FullName -Destination (Join-Path $sent "profile-$stamp-$($file.Name)") }
+            catch { Write-Host "$($file.Name) stays in logs: $_" }
+        }
+        $mb = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB)
+        Write-Host "The profile build's counts are in the zip ($mb MB)."
+        if ($mb -gt 30) { Write-Host "WARNING: vannum-logs.zip is $mb MB, maybe too big for the chat. If it will not upload, say so there." }
+    }
     # The launcher's "Collect logs" button reads this line.
     Write-Output "ZIP=$zip"
     if ($found) { Write-Host "Done: vannum-logs.zip is on your desktop. Put it in the chat." }

@@ -10,12 +10,17 @@ on:
         description: Full optimisation (a push to main always has it)
         type: boolean
         default: false
+      instrumented:
+        description: Instrumented build that counts what runs, as pre-release v<version>-profile (scripts/PGO.md)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  # An instrumented build neither cancels nor is cancelled by the normal one.
+  group: build-${{ github.ref }}${{ inputs.instrumented && '-profile' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -42,13 +47,61 @@ jobs:
       - name: Installer tool
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+      # scripts/PGO.md: the counts of the tester's play in the pgo-data release, merged with the
+      # llvm-profdata of the toolchain that builds. Without that release or its .profraw files
+      # the build is as before.
+      - name: Profile from play
+        if: ${{ !inputs.instrumented }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $out = gh release view pgo-data --json assets --jq '.assets[].name' 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            if (($out | Out-String) -notmatch 'release not found') { throw "Could not read the pgo-data release: $out" }
+            Write-Host 'No pgo-data release: built without a profile.'
+            exit 0
+          }
+          if (-not ($out | Where-Object { "$_" -like '*.profraw' })) {
+            Write-Host 'No .profraw in pgo-data: built without a profile.'
+            exit 0
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'pgo'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          gh release download pgo-data --pattern '*.profraw' --dir $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the play counts.' }
+          rustc --version
+          rustup component add llvm-tools
+          if ($LASTEXITCODE -ne 0) { throw 'Could not add llvm-tools.' }
+          $tool = Get-ChildItem -Path (Join-Path (rustc --print sysroot) 'lib\rustlib\*\bin\llvm-profdata.exe') | Select-Object -First 1
+          if (-not $tool) { throw 'No llvm-profdata.exe in the toolchain.' }
+          $files = @(Get-ChildItem -LiteralPath $dir -Filter '*.profraw' -File)
+          $files | Get-FileHash -Algorithm SHA256 | ForEach-Object { Write-Host "$($_.Hash.ToLowerInvariant())  $(Split-Path -Leaf $_.Path)" }
+          # Counts this toolchain cannot read (from a build by another one) are left out; with
+          # none left the release is built without a profile, as before, under a warning.
+          $merged = Join-Path $dir 'vodka.profdata'
+          & $tool.FullName merge --failure-mode=all -o $merged $files.FullName
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $merged)) {
+            Write-Host '::warning::The play counts in pgo-data could not be merged: built without a profile (scripts/PGO.md).'
+            exit 0
+          }
+          $hash = (Get-FileHash -LiteralPath $merged -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Merged profile of $($files.Count) file(s): $hash"
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "PGO profile: $($files.Name -join ', ') merged to $hash"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "VANNUM_PROFDATA=$merged"
       - name: Build and pack
         env:
           # Larp-Vannum 0.5.14: a release is built as VODKA's published builds are (fat LTO, one
           # codegen unit); until 0.5.13 every release had the quick test build. Only a build
-          # started by hand without "full" is quick.
-          VANNUM_FAST: ${{ github.event_name == 'workflow_dispatch' && !inputs.full && '1' || '' }}
-        run: .\scripts\package-vannum.ps1
+          # started by hand without "full" is quick. An instrumented one is full: its counts must
+          # fit the release later built from them.
+          VANNUM_FAST: ${{ github.event_name == 'workflow_dispatch' && !inputs.full && !inputs.instrumented && '1' || '' }}
+          VANNUM_INSTRUMENTED: ${{ inputs.instrumented && '1' || '' }}
+        run: |
+          $pgo = @{}
+          if ($env:VANNUM_PROFDATA) { $pgo.PgoProfdata = $env:VANNUM_PROFDATA }
+          if ($env:VANNUM_INSTRUMENTED) { $pgo.ProfileGenerate = $true }
+          .\scripts\package-vannum.ps1 @pgo
       - name: Check the package
         run: |
           $root = (Get-ChildItem dist -Directory -Filter 'Larp-Vannum-*').FullName
@@ -144,7 +197,7 @@ jobs:
   # A new VANNUM_VERSION makes a new release. The README's download link points to the newest that is not a beta.
   release:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.instrumented
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -169,3 +222,42 @@ jobs:
           gh release create "v$version" --target "$GITHUB_SHA" --title "Vannum $version${channel:+ $channel}" $beta \
             --notes-file package/RELEASE-NOTES.md \
             dist/Vannum-Setup.exe dist/larp-vannum-win64.zip dist/larp-vannum-SHA256.txt
+
+  # scripts/PGO.md: an instrumented build is a pre-release of its own, v<version>-profile, never
+  # the latest and never in place of a release. Another of the same version replaces it.
+  profile-release:
+    needs: build
+    if: inputs.instrumented
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          version=$(tr -d '[:space:]' < VANNUM_VERSION)
+          tag="v$version-profile"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release delete "$tag" --cleanup-tag --yes
+          fi
+          cd dist
+          # Its own file names, so it is never taken for the release of the same version.
+          mv Vannum-Setup.exe Vannum-Setup-profile.exe
+          mv larp-vannum-win64.zip larp-vannum-win64-profile.zip
+          sha256sum Vannum-Setup-profile.exe larp-vannum-win64-profile.zip > larp-vannum-profile-SHA256.txt
+          cat > notes.md <<EOF
+          A build of Vannum $version that counts what the layer runs, so that a later release can be optimised for real play (profile-guided optimisation). It is slower than the normal build, and its first start may take longer: that is expected. It is only for this test.
+
+          1. Turn the test run off (Vannum - measuring off), then install Vannum-Setup-profile.exe over your Vannum. Saves, settings and the shader cache stay.
+          2. Start the game as usual. The F9 panel says "profile build". Play about ten minutes as you usually do: drive, walk, the busy parts of the city.
+          3. Close the game, run Vannum - collect logs and put vannum-logs.zip in the chat. The counts are in it.
+          4. Install the normal release again.
+          EOF
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Vannum $version profile build (slow, for testing only)" --notes-file notes.md \
+            Vannum-Setup-profile.exe larp-vannum-win64-profile.zip larp-vannum-profile-SHA256.txt
