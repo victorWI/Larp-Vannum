@@ -100,6 +100,7 @@ export const IMPACT: Record<string, Impact> = {
   shadow_soft_shadows: e(1, 0, 0, 1, 'Softness of shadow edges.'),
   // Vannum's own (F10 > Vannum)
   'vannum:LARP_LIGHT_PROGRAMS': e(3, 0, 0, 1, 'Bounced light built lighter: 35 instead of 23 fps in streets full of lamps here.'),
+  'vannum:LARP_TUNED_PROGRAMS': e(1, 0, 0, 0, 'Runs what the program test (F10 > Vannum in a test run) found fastest on this card.'),
   'vannum:LARP_AUTO_DETAIL': e(1, 2, 0, 1, 'Lowers draw distance when fps drops. Objects can pop.'),
   'vannum:LARP_RT_SPREAD_UPDATES': e(1, 1, 0, 0, 'Moving things in reflections update every second frame.'),
   'vannum:LARP_HEAP_DIRECT': e(1, 1, 0, 0, 'Small updates go straight to the card: 1.6 ms a frame here, with Smart Access Memory.'),

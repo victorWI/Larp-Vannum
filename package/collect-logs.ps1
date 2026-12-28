@@ -59,7 +59,7 @@ try {
             if (Test-Path -LiteralPath $play) { Copy-Clean $play 'larpcity-play.log'; $found++ }
         }
     }
-    foreach ($name in 'vannum.ini', 'vannum-choices.ini', 'launcher-config.json') {
+    foreach ($name in 'vannum.ini', 'vannum-choices.ini', 'vannum-programs.ini', 'launcher-config.json') {
         $file = Join-Path $here $name
         if (Test-Path -LiteralPath $file) { Copy-Clean $file $name }
     }
