@@ -51,6 +51,17 @@ jobs:
       # llvm-profdata of the toolchain that builds. Without that release or its .profraw files
       # the build is as before. Not for an instrumented build, nor a quick one (VANNUM_FAST,
       # whose 16 codegen units would hardly fit the counts).
+      # scripts/PGO.md: counts fit only a build of the same toolchain and the same Cargo.lock (both
+      # go into every symbol name). This fingerprint names them; counts of another are left out.
+      - name: Profile fingerprint
+        run: |
+          $text = ((rustc -vV) -join "`n") + "`n" + [IO.File]::ReadAllText((Resolve-Path 'Cargo.lock'))
+          $bytes = [Text.Encoding]::UTF8.GetBytes($text.Replace("`r`n", "`n"))
+          $fp = ([BitConverter]::ToString([Security.Cryptography.SHA256]::HashData($bytes)) -replace '-', '').Substring(0, 16).ToLowerInvariant()
+          Write-Host "Profile fingerprint: $fp"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "VANNUM_FP=$fp"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Set-Content -LiteralPath dist/profile-fingerprint.txt -Value $fp -NoNewline
       - name: Profile from play
         if: ${{ github.event_name != 'workflow_dispatch' || (inputs.full && !inputs.instrumented) }}
         env:
@@ -85,7 +96,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not add llvm-tools.' }
           $tool = Get-ChildItem -Path (Join-Path (rustc --print sysroot) 'lib\rustlib\*\bin\llvm-profdata.exe') | Select-Object -First 1
           if (-not $tool) { throw 'No llvm-profdata.exe in the toolchain.' }
-          $files = @(Get-ChildItem -LiteralPath $dir -Filter '*.profraw' -File)
+          $all = @(Get-ChildItem -LiteralPath $dir -Filter '*.profraw' -File)
+          $files = @($all | Where-Object { $_.Name.StartsWith("$env:VANNUM_FP-") })
+          $stale = @($all | Where-Object { -not $_.Name.StartsWith("$env:VANNUM_FP-") })
+          if ($stale) {
+            Write-Host "::warning::Left out $($stale.Count) play count file(s) of another toolchain or Cargo.lock (fingerprint is $env:VANNUM_FP): $($stale.Name -join ', ')"
+          }
+          if (-not $files) {
+            Write-Host '::warning::No play counts fit this build: built without a profile (scripts/PGO.md, Old counts).'
+            exit 0
+          }
           $files | Get-FileHash -Algorithm SHA256 | ForEach-Object { Write-Host "$($_.Hash.ToLowerInvariant())  $(Split-Path -Leaf $_.Path)" }
           # Counts this toolchain cannot read (from a build by another one) are left out; with
           # none left the release is built without a profile, as before, under a warning.
@@ -191,6 +211,7 @@ jobs:
             dist/Vannum-Setup.exe
             dist/larp-vannum-win64.zip
             dist/larp-vannum-SHA256.txt
+            dist/profile-fingerprint.txt
             VANNUM_VERSION
             VANNUM_CHANNEL
             package/RELEASE-NOTES.md
@@ -256,6 +277,7 @@ jobs:
             gh release delete "$tag" --cleanup-tag --yes
           fi
           cd dist
+          fp=$(cat profile-fingerprint.txt)
           # Its own file names, so it is never taken for the release of the same version.
           mv Vannum-Setup.exe Vannum-Setup-profile.exe
           mv larp-vannum-win64.zip larp-vannum-win64-profile.zip
@@ -267,7 +289,9 @@ jobs:
           2. Start the game as usual. The F9 panel says "profile build". Play about ten minutes as you usually do: drive, walk, the busy parts of the city.
           3. Close the game, run Vannum - collect logs and put vannum-logs.zip in the chat. The counts are in it.
           4. Install the normal release again.
+
+          Profile fingerprint: $fp (for scripts/PGO.md, step 3).
           EOF
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Vannum $version profile build (slow, for testing only)" --notes-file notes.md \
-            Vannum-Setup-profile.exe larp-vannum-win64-profile.zip larp-vannum-profile-SHA256.txt
+            Vannum-Setup-profile.exe larp-vannum-win64-profile.zip larp-vannum-profile-SHA256.txt profile-fingerprint.txt

@@ -260,7 +260,8 @@ fn write_counts() {
 /// most for a write under way.
 #[cfg(vannum_pgo)]
 fn last_counts() {
-    for _ in 0..200 {
+    // Up to 10 s: a fat-LTO profile is read, merged and rewritten, which a slow disk drags out.
+    for _ in 0..1000 {
         let held = match WRITING.try_lock() {
             Ok(held) => held,
             Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),

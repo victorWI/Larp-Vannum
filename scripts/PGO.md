@@ -29,11 +29,18 @@ toolchain that builds (`rust-toolchain.toml`): a raw profile cannot be read by a
      --title "PGO play counts (not a release)" --notes "Raw profiles for build.yml, see scripts/PGO.md."
    ```
 
-   Then for each zip, upload its `.profraw` files as they are (their names are unique):
+   Then for each zip, put the profile build's fingerprint (the last line of its release notes,
+   also its asset `profile-fingerprint.txt`) in front of each `.profraw` name, and upload them:
 
    ```sh
-   gh release upload pgo-data --repo victorWI/Larp-Vannum profile-*.profraw
+   fp=$(gh release download v<version>-profile --repo victorWI/Larp-Vannum -p profile-fingerprint.txt -O -)
+   for f in profile-*.profraw; do mv "$f" "$fp-$f"; done
+   gh release upload pgo-data --repo victorWI/Larp-Vannum "$fp"-profile-*.profraw
    ```
+
+   The fingerprint is a hash of `rustc -vV` and `Cargo.lock`: both go into every symbol name, so
+   counts fit only a build with the same two. The release build computes its own and uses only
+   the files that start with it; the others are left out under a warning.
 
 4. **Release.** A push to `main`, or a build started by hand with "full", merges all `.profraw`
    assets of `pgo-data` and builds with `-PgoProfdata`. With no `pgo-data` release, or no
@@ -48,12 +55,17 @@ toolchain that builds (`rust-toolchain.toml`): a raw profile cannot be read by a
 
 ## Old counts
 
-Counts fit the code they came from. Functions changed since are compiled without them; rustc says
+Counts fit the toolchain and `Cargo.lock` they came from (the fingerprint, step 3): after either
+changes, the release leaves the old files out under a warning, so profile again. Within one
+fingerprint, counts fit the code they came from. Functions changed since are compiled without them; rustc says
 so with warnings (`function control flow change detected`), which never fail the build. Profile
 again after large changes to the hot paths, and always after a toolchain update: counts from a
 build of another toolchain cannot be read, so the merge leaves them out, and if none are left the
 release is built without a profile under a warning. Remove old files with
 `gh release delete-asset pgo-data <name> --yes`; delete `pgo-data` to stop using profiles.
+
+Counts are written only where the game folder's path has a short (8.3) form, or is plain ASCII.
+Where neither holds, F9 says "counts NOT saved, see log": move the game to a plain path.
 
 To see the gain, compare a test run of the release before with the one after, ideally with no
 other change between them.
