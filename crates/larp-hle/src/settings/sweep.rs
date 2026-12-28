@@ -35,14 +35,19 @@ fn turns(made: &[usize]) -> Vec<usize> {
 }
 
 const BUILDING: &str = "One or two minutes. Stand still. F12 or F10 > Vannum stops it.";
-const BUILDING_PROGRAMS: &str = "Two or three minutes. Stand still. F10 > Vannum stops it.";
+const BUILDING_PROGRAMS: &str = "A few minutes. Stand still. F10 > Vannum stops it.";
+const WAITING_FOR_OTHERS: &str = "Waiting for other programs to finish building. Stand still.";
 const MEASURING: &str = "Close the menu and stand still: about ten seconds.";
 /// After this the test begins with what is made (0.5.7: three translations ran for minutes).
 const BUILD_AT_MOST: std::time::Duration = std::time::Duration::from_secs(75);
 /// The program test has more to make: up to eight programs in four sorts. Its turns never
 /// begin while something is being made (the processor would be busier in some turns than in
-/// others): after this it ends with nothing kept.
+/// others): after this what has not begun to be made is not tried, and what is being made is
+/// waited for, up to [`BUILD_PROGRAMS_GIVE_UP`]; then the test ends with nothing kept.
 const BUILD_PROGRAMS_AT_MOST: std::time::Duration = std::time::Duration::from_secs(300);
+const BUILD_PROGRAMS_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(600);
+/// How long a note of how the program test ended stays on screen.
+const NOTE_MS: u64 = 6000;
 /// The programs get their place as the test begins, and are seen by the next dispatch of each.
 const BUILD_PROGRAMS_AT_LEAST: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -196,7 +201,7 @@ pub(super) fn step() {
             tracing::info!(why, "program test (F10): not begun");
             *guard = None;
             overlay::show_test("No program test here.", &why, 1.0);
-            NOTE_UNTIL.store(clock() + 6000, Relaxed);
+            NOTE_UNTIL.store(clock() + NOTE_MS, Relaxed);
             return;
         }
         test.begun = true;
@@ -211,26 +216,28 @@ pub(super) fn step() {
             Kind::Light if !waited && vannum::builds_in_flight() > 0 => None,
             Kind::Light => (0..vannum::light_sorts().len()).map(|at| vannum::light_sort_made(at, waited)).collect(),
             Kind::Programs if test.began.elapsed() < BUILD_PROGRAMS_AT_LEAST => None,
-            Kind::Programs => tuning::made(test.began.elapsed()),
+            Kind::Programs => tuning::made(test.began.elapsed(), waited),
         };
-        if made.is_none() && waited && kind == Kind::Programs {
+        if made.is_none() && kind == Kind::Programs && test.began.elapsed() > BUILD_PROGRAMS_GIVE_UP {
             tracing::info!(
                 still = ?tuning::still_making(),
                 "program test (F10): the builds took too long; it ends rather than time the turns while they run"
             );
-            end(&mut guard, "stopped");
+            end_with(&mut guard, "stopped", Some("Building took too long. Nothing changed."));
             return;
         }
         if made.as_ref().is_some_and(|m| m.iter().skip(1).all(|&n| n == 0)) && kind == Kind::Programs {
             tracing::info!(?made, "program test (F10): no other build of these programs to try");
-            end(&mut guard, "stopped");
+            end_with(&mut guard, "stopped", Some("These programs have no other build to try. Nothing changed."));
             return;
         }
         let Some(made) = made else {
             let done = if kind == Kind::Light { vannum::light_sorts_progress() } else { tuning::progress() };
             if done != test.built {
                 test.built = done;
-                overlay::show_test("Building the programs to test.", building(kind), done);
+                // Its own are made: what is left is other programs' (a pick, or the title's).
+                let text = if done >= 1.0 { WAITING_FOR_OTHERS } else { building(kind) };
+                overlay::show_test("Building the programs to test.", text, done);
             }
             return;
         };
@@ -279,17 +286,27 @@ fn building(kind: Kind) -> &'static str {
 }
 
 fn end(guard: &mut Option<Test>, how: &str) {
+    end_with(guard, how, None);
+}
+
+/// As [`end`], with `note` on screen for a while: why it ended, where it was not the player.
+fn end_with(guard: &mut Option<Test>, how: &str, note: Option<&str>) {
     let Some(test) = guard.take() else { return };
     tracing::info!(how, "{}: ended", test.kind.name());
-    match test.kind {
+    let came = match test.kind {
         Kind::Light => {
             vannum::hold_light_sort(None);
             vannum::light_test_over();
+            None
         }
         Kind::Programs => tuning::end(how == "done"),
-    }
+    };
     abtest::tries(test.kind.name(), None);
     overlay::hide_test();
+    if let Some(note) = note.map(str::to_owned).or(came) {
+        overlay::show_test("Program test", &note, 1.0);
+        NOTE_UNTIL.store(clock() + NOTE_MS, Relaxed);
+    }
 }
 
 fn hold(kind: Kind, turns: &[usize], at: usize) {
