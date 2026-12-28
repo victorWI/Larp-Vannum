@@ -37,7 +37,8 @@ export function renderBackupFolder(): string {
 }
 
 const STEPS: [string, string][] = [
-  ['Back up and get ready', 'Press “Back up saves now” on Play. Save the game downtown: both rounds start from that save, so you begin in the same place.'],
+  ['Back up and get ready', 'Press “Back up saves now” on Play. Start the game once without the test run, save downtown and play two minutes, so a new version has built its programs before any round. Every round starts from that save.'],
+  ['Change nothing during the rounds', 'Leave the launcher and F10 settings as they are until all rounds are done. If you do change one, the 30 seconds after it are left out of the results.'],
   ['Turn on the test run', 'Use the switch here. The game starts three times, rounds A, B and C, each a little differently. Nothing changes while you play.'],
   ['Round A: start the game and drive the loop', 'Start from this launcher, load that save, wait 30 seconds after the world appears, then drive around busy streets for about 8 minutes. Open the map and the phone once each, then close the game.'],
   ['Rounds B and C: the same again', 'Start the game again, load the same save and do the same drive, map and phone: round B. Then once more: round C. Tell me how each round felt, and if anything looked wrong (glitches, flicker, crashes).'],

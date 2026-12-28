@@ -280,4 +280,7 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
         was,
         s.opts[o].text(to)
     );
+    // Larp-Vannum: in the log too, so a test's reports right after a change can be left out
+    // (`scripts/ab_report.py`): a change rebuilds programs and refills memory for a while.
+    tracing::info!(key = def.key, to = %s.opts[o].text(to), "settings: changed in game");
 }

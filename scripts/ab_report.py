@@ -43,11 +43,37 @@ GROUPS = {
 }
 
 
+# 0.5.17: reports that a slow stretch clouds are left out of every comparison: before the
+# game's programs are built after a start, while any program is still being made, and for a
+# while after a setting is changed in the game or in F10 > Vannum (programs rebuild, memory
+# refills). Two starts then compare like with like.
+SETTLE_S = 30
+STAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?)Z")
+BEING_MADE = re.compile(r"\((\d+) being made\)")
+BUILT = re.compile(r"render phases are built|startup queue drained")
+CHANGED = re.compile(r"settings: changed in game|F10, Vannum: picked")
+LEFT_OUT = {"before the programs were built": 0, "programs being made": 0, "right after a change": 0}
+
+
+def stamp(line):
+    m = STAMP.match(line)
+    if not m:
+        return None
+    from datetime import datetime
+    return datetime.fromisoformat(m[1]).timestamp()
+
+
 def read(path):
     rows, frame, state, spacing = [], None, None, {}
     names = ["", ""]
+    built_at, quiet_from, making = None, 0.0, 0
     for line in open(path, encoding="utf-8", errors="replace"):
         line = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        t = stamp(line)
+        if BUILT.search(line) and t is not None and built_at is None:
+            built_at = t
+        if CHANGED.search(line) and t is not None:
+            quiet_from = max(quiet_from, t + SETTLE_S)
         if m := STATE.search(line):
             pairs = PAIR.findall(m[1])
             names = [NAMES.get(k, k) for k, _ in pairs]
@@ -57,16 +83,28 @@ def read(path):
             state = m[1]
         elif m := CARD.search(line):
             row = None  # a menu or a loading screen: no neighbour across it
+            clouded = None
+            if t is not None and (built_at is None or t < built_at + SETTLE_S):
+                clouded = "before the programs were built"
+            elif making:
+                clouded = "programs being made"
+            elif t is not None and t < quiet_from:
+                clouded = "right after a change"
             if state is not None and frame and frame[1] > 2000 and frame[0] < 250:
-                row = {"state": state, "frame": frame[0], "draws": frame[1], "card work": float(m[1]), **spacing}
-                body = line.split("longest stretch in ms): ", 1)[1].split("; the draws of all")[0]
-                row["work"] = {n.strip(): float(ms) for n, ms, _, _ in ENTRY.findall(body)}
-                for name, pattern in GROUPS.items():
-                    row[name] = sum(ms for n, ms in row["work"].items() if re.search(pattern, n))
+                if clouded:
+                    LEFT_OUT[clouded] += 1
+                else:
+                    row = {"state": state, "frame": frame[0], "draws": frame[1], "card work": float(m[1]), **spacing}
+                    body = line.split("longest stretch in ms): ", 1)[1].split("; the draws of all")[0]
+                    row["work"] = {n.strip(): float(ms) for n, ms, _, _ in ENTRY.findall(body)}
+                    for name, pattern in GROUPS.items():
+                        row[name] = sum(ms for n, ms in row["work"].items() if re.search(pattern, n))
             rows.append(row)
             state, spacing = None, {}
         elif m := FRAME.search(line):
             frame = (float(m[2]), int(m[3]))
+            made = BEING_MADE.search(line)
+            making = int(made[1]) if made else 0
     return rows, names
 
 
@@ -175,6 +213,11 @@ def rounds(paths):
     print()
 
 
+def left_out():
+    if any(LEFT_OUT.values()):
+        print("Left out as clouded: " + ", ".join(f"{n} {k}" for k, n in LEFT_OUT.items() if n) + "\n")
+
+
 def main():
     if len(sys.argv) > 2:
         rounds(sys.argv[1:])
@@ -184,6 +227,7 @@ def main():
         rows, names = read(path)
         ab(rows, names)
         settings(rows)
+    left_out()
 
 
 main()
