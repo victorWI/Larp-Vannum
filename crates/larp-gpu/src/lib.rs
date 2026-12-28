@@ -103,6 +103,7 @@ pub mod list;
 mod loopreport;
 pub mod object;
 mod outputrate;
+mod overlap;
 pub mod overlay;
 mod perf_flags;
 pub mod pipeline;

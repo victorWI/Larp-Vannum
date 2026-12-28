@@ -145,6 +145,14 @@ pub const SWITCHES: &[Switch] = &[
         live: false,
     },
     Switch {
+        key: "LARP_FRAME_OVERLAP",
+        label: "Processor and card at once",
+        about: "Lets the game send the next frame while the card still draws the last one. Real frames, about one frame more delay.",
+        choices: ON_OFF,
+        unset: "0",
+        live: false,
+    },
+    Switch {
         key: "LARP_THIN_STREAM_YIELD",
         label: "Calmer streaming",
         about: "Smoother when driving fast, for a few percent less fps.",

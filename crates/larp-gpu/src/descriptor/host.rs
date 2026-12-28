@@ -1756,6 +1756,8 @@ impl HostHeap {
         let Some((first, n)) = taken else {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| tracing::warn!(n, free, capacity = self.dynamic, "dynamic descriptor slots: no free run"));
+            // Counted in every build: the frame overlap's report says them (`crate::overlap`).
+            crate::overlap::table_refused();
             #[cfg(feature = "diagnostics")]
             {
                 use crate::copystat::{C, add};

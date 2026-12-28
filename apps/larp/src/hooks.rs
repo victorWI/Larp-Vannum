@@ -296,6 +296,9 @@ extern "system" fn fence_wait_detour(obj: *const c_void, expected: u64, desc: *c
     // One sample across wakes and retries, excluding spins and the original call.
     #[cfg(feature = "diagnostics")]
     let finish_wait = larp_gpu::fence::waits::start_title();
+    // With `LARP_CARD_TIMES`: how long the title stands here, and for which
+    // of its signals (`larp_gpu::framewaits`); the time ends at every return.
+    let _timed = larp_gpu::framewaits::title_fence_wait(obj as usize, expected);
     loop {
         // SAFETY: `addr` is an aligned live fence qword and `observed` is a local u64.
         let woken = unsafe {

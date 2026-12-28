@@ -3298,7 +3298,13 @@ fn presents_ahead_line() {
         return;
     }
     let n = p.presents as f64;
-    tracing::debug!(
+    // With the card's times on it says how far behind the card runs (`crate::overlap`).
+    macro_rules! said {
+        ($($t:tt)*) => {
+            if crate::cardzones::times() { tracing::info!($($t)*) } else { tracing::debug!($($t)*) }
+        };
+    }
+    said!(
         "presents sent ahead: {} since the last line; earlier presents the card had not finished at each: {:.2} on \
          average, {} at most; the swap chain's Present call {:.2} ms on average, {:.1} ms the longest; from that call \
          to the present's flight landing {:.1} ms on average, {:.1} ms the longest ({} landed)",
@@ -12325,11 +12331,11 @@ fn late_threads() {
 /// With [`late`]: waits until `done` says so of the line, looked at each
 /// time flights have landed. Counted as a settle for `why`, and its time
 /// as waiting for the card. The caller may hold the submission lock: the
-/// thread that lands flights never takes it.
-fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
+/// thread that lands flights never takes it. Whether it had to wait.
+fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) -> bool {
     let mut line = line();
     if done(&line) {
-        return;
+        return false;
     }
     LATE_STATS[1].fetch_add(1, Ordering::Relaxed);
     LATE_STATS[why].fetch_add(1, Ordering::Relaxed);
@@ -12356,6 +12362,7 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     if let Some(t) = hitch_detail::enabled() {
         t.relay(why, us);
     }
+    true
 }
 
 /// The single copy slot of [`Host::read_now`]. If signalling or waiting fails,
@@ -16819,7 +16826,10 @@ impl Host {
         crate::submitzones::to(crate::submitzones::Place::Most);
         if most {
             // Until there are fewer, not until there are none.
-            relay_wait(WHY_MOST, |line| line.lists < crate::abtest::list_limit());
+            let waiting = std::time::Instant::now();
+            if relay_wait(WHY_MOST, |line| line.lists < crate::abtest::list_limit()) {
+                crate::overlap::lists_waited(waiting.elapsed());
+            }
         } else {
             LINE_MOVED.notify_one();
         }
@@ -21562,7 +21572,15 @@ fn buffers() -> u32 {
         // Preserve RTX 50 flip metering and the existing Streamline diagnostic override.
         crate::streamline::buffers()
     } else {
-        *NATIVE.get_or_init(|| parse_swapchain_buffers(std::env::var("LARP_SWAPCHAIN_BUFFERS").ok().as_deref()))
+        *NATIVE.get_or_init(|| {
+            let asked = std::env::var("LARP_SWAPCHAIN_BUFFERS").ok();
+            // `LARP_FRAME_OVERLAP`: a buffer more where none is asked for (`crate::overlap`).
+            // A count only counts as asked when it reads as one; with frame generation or a present
+            // limit set by hand the limit is not ours to raise, so neither is the buffer count.
+            let asked_count = asked.as_deref().and_then(|v| v.trim().parse::<u32>().ok()).is_some();
+            let fixed = crate::xefg::on() || std::env::var_os("LARP_PRESENT_MAX_INFLIGHT").is_some();
+            crate::overlap::native_buffers(asked_count || fixed, parse_swapchain_buffers(asked.as_deref()))
+        })
     }
 }
 
@@ -21700,7 +21718,13 @@ fn present_max_inflight() -> usize {
     let explicit = *LIMIT.get_or_init(|| {
         std::env::var_os("LARP_PRESENT_MAX_INFLIGHT").map(|value| parse_present_max_inflight(&value.to_string_lossy()))
     });
+    // `LARP_FRAME_OVERLAP` raises it through the buffers: four make it two (`crate::overlap`).
     paced_in_flight(explicit, crate::streamline::active(), frame_generation_off(), crate::reflex::presenting_frame(), buffers())
+}
+
+/// The present limit as it stands, for the frame overlap's report (`crate::overlap`).
+pub(crate) fn present_limit_now() -> usize {
+    present_max_inflight()
 }
 
 #[test]
@@ -22690,10 +22714,15 @@ impl Host {
                 while let Some(oldest) = oldest_excess_flight(&p.ahead, finished, limit) {
                     // The relay publishes FINISHED before waking us. relay_wait
                     // accounts the GPU wait without draining unrelated flights.
-                    relay_wait(WHY_MOST, |_| FINISHED.load(Ordering::Acquire) >= oldest);
+                    let waiting = std::time::Instant::now();
+                    if relay_wait(WHY_MOST, |_| FINISHED.load(Ordering::Acquire) >= oldest) {
+                        crate::overlap::present_waited(waiting.elapsed());
+                    }
                     finished = FINISHED.load(Ordering::Acquire);
                 }
                 air = p.ahead.iter().filter(|(_, flown)| *flown > finished).count() as u64;
+                // How far the title is ahead of the card at its present.
+                crate::overlap::presented(air);
                 p.ahead.iter().position(|(_, flown)| *flown <= finished).or_else(|| {
                     let list = self.new_list().ok()?;
                     list.close();
@@ -22852,6 +22881,7 @@ impl Host {
                 presented(hr);
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
                 if held > 1 && hr.0 == 0 && !crate::frame::adaptive_holding() {
+                    crate::overlap::flips_drained();
                     drain_flips(&p.swap_chain, held);
                 }
                 if xefg {
