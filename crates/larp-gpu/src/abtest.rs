@@ -71,7 +71,8 @@ pub(crate) fn object_direct_now() -> bool {
 
 /// The most host lists in flight before the title's submissions wait.
 pub(crate) fn list_limit() -> usize {
-    LIST_LIMIT.load(Relaxed)
+    // `LARP_FRAME_OVERLAP` keeps one frame's lists more in the air whatever the turn.
+    crate::overlap::list_limit(LIST_LIMIT.load(Relaxed))
 }
 
 /// In a measuring run, whether the title's recording threads are raised now; `None` otherwise
