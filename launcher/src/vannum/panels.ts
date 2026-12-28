@@ -39,9 +39,8 @@ export function renderBackupFolder(): string {
 const STEPS: [string, string][] = [
   ['Back up and get ready', 'Press “Back up saves now” on Play. Pick one drive of about five minutes through busy streets that you can repeat exactly, for example a loop of blocks downtown.'],
   ['Turn on the test run', 'Use the switch here. The game will start three times, each a little differently: round A, B and C.'],
-  ['Round A: start the game and drive the loop', 'Start from this launcher, load your save, wait 30 seconds after the world appears, then drive your loop once. Then open the map and the phone once each.'],
-  ['Stand in a busy street and run the light test', 'Press F12 (or F10 › Vannum › Light test › Start) and stand still until it says it is done, about four minutes. Then close the game.'],
-  ['Rounds B and C: the same again', 'Start the game again and do the same drive, map, phone and light test: that is round B. Then once more for round C. Tell me if anything looks wrong in B or C (glitches, vanishing cars, crashes).'],
+  ['Round A: start the game and drive the loop', 'Start from this launcher, load your save, wait 30 seconds after the world appears, then drive your loop once. Open the map and the phone once each, then close the game.'],
+  ['Rounds B and C: the same again', 'Start the game again and do the same drive, map and phone: that is round B. Then once more for round C. Tell me if anything looks wrong in B or C (glitches, vanishing cars, crashes).'],
   ['Collect the logs', 'Close the game, then press the button below. It makes vannum-logs.zip on your desktop, without your Windows user name. Send it in the chat.'],
 ]
 
