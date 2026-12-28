@@ -9,6 +9,20 @@
 //! most host lists (256: about 1.75 of the city's frames at 146 lists a frame). With the
 //! switch on, both allow one frame more: two presents, 384 lists.
 //!
+//! The present limit is the swap chain's buffers less two (`crate::host`): one buffer on the
+//! screen, one for the present being made, the rest for presents the card has not finished.
+//! Two presents unfinished on three buffers would leave the new one none, and the system
+//! would hold the present or the graphics queue, which carries the title's next frame: a
+//! stall, not an overlap. So the switch gives the swap chain a fourth buffer
+//! ([`native_buffers`]) and the limit follows. What else goes by the buffers goes deeper with
+//! them: the view slots' and the released textures' waits count one frame more. A count of
+//! buffers asked for (`LARP_SWAPCHAIN_BUFFERS`) stays as asked, and with it the present
+//! limit; only the list limit rises then.
+//!
+//! Where presents are held to whole refreshes (VSync on a fixed refresh at a divisor of it,
+//! `crate::host` `vblanks`), the layer lets at most one flip wait in the system's queue after
+//! each present: that holds the overlap back again. It is said once when it happens.
+//!
 //! What it does not do: let the title past its own fence wait sooner. Once its fence says a
 //! frame is done the title writes memory that frame's lists read and reads what its shaders
 //! wrote. The layer keeps one copy of each title buffer, brought up to date from title memory
@@ -18,8 +32,8 @@
 //! yet. How long the title waits there is told by `crate::framewaits` (its fence waits).
 //!
 //! Every limit raised here is one the layer already runs past elsewhere: presents have no
-//! limit at all with frame generation or Streamline, and 384 lists were switched in by turns
-//! in 0.5.14 and 0.5.15. What the layer frees behind the card (the title's view slots,
+//! limit at all with frame generation or Streamline, four buffers are `LARP_SWAPCHAIN_BUFFERS=4`,
+//! and 384 lists were switched in by turns in 0.5.14 and 0.5.15. What the layer frees behind the card (the title's view slots,
 //! released textures) waits for a submission's fence besides a count of frames.
 //!
 //! The report ([`report`], with `LARP_CARD_TIMES`) says how often a present was made while
@@ -44,14 +58,38 @@ fn wanted(value: Option<&str>) -> bool {
 /// one city frame more.
 pub(crate) const MORE_LISTS: usize = 384;
 
-/// The present limit the layer goes by when it would go by `limit` (0: none).
-pub(crate) fn present_limit(limit: usize) -> usize {
-    if on() { one_more_present(limit) } else { limit }
+/// The swap chain's buffers with the switch on, where no count is asked for.
+const OVERLAP_BUFFERS: u32 = 4;
+
+/// The native swap chain's buffers the layer makes, when it would make `buffers` and the
+/// player `asked` for a count or not.
+pub(crate) fn native_buffers(asked: bool, buffers: u32) -> u32 {
+    if on() { overlap_buffers(asked, buffers) } else { buffers }
 }
 
-/// One more present in the air; no limit stays none.
-fn one_more_present(limit: usize) -> usize {
-    if limit == 0 { 0 } else { limit + 1 }
+fn overlap_buffers(asked: bool, buffers: u32) -> u32 {
+    if asked { buffers } else { buffers.max(OVERLAP_BUFFERS) }
+}
+
+/// Presents are held to whole refreshes and the flips drained after them (`crate::host`):
+/// with the switch on, said once, since that keeps a single flip queued.
+pub(crate) fn flips_drained() {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if on() && !SAID.swap(true, Relaxed) {
+        tracing::info!(
+            "frame overlap (LARP_FRAME_OVERLAP): presents are held to whole refreshes, and after each the flips are \
+             drained to one queued: the card cannot fall a frame behind while that lasts"
+        );
+    }
+}
+
+/// Since the last report: tables refused for want of dynamic descriptor slots
+/// (`crate::descriptor`), in every build. More flights hold more slots.
+static REFUSED: AtomicU64 = AtomicU64::new(0);
+
+/// A table got no run of dynamic descriptor slots.
+pub(crate) fn table_refused() {
+    REFUSED.fetch_add(1, Relaxed);
 }
 
 /// The most host lists in the air the layer goes by when it would go by `limit`.
@@ -111,6 +149,7 @@ pub(crate) fn report(frames: f64) {
     let presents = PRESENTS.each_ref().map(|c| c.swap(0, Relaxed));
     let [pn, pus, plong] = PRESENT_WAITS.each_ref().map(|c| c.swap(0, Relaxed));
     let [ln, lus, llong] = LIST_WAITS.each_ref().map(|c| c.swap(0, Relaxed));
+    let refused = REFUSED.swap(0, Relaxed);
     if presents.iter().sum::<u64>() == 0 {
         return;
     }
@@ -119,7 +158,8 @@ pub(crate) fn report(frames: f64) {
         "frame overlap (LARP_FRAME_OVERLAP {}; LARP_CARD_TIMES), per frame over {frames:.0} frames: presents made while the \
          card still ran the frame before {:.1} % ({} with one earlier present unfinished, {} with two or more, {} with none); \
          the present limit ({} unfinished at most, 0: none) held the title {:.2} ms in {:.2} waits, the longest {:.2} ms; the list limit ({} host lists) {:.2} ms in \
-         {:.2} waits, the longest {:.2} ms",
+         {:.2} waits, the longest {:.2} ms; {} tables refused for want of dynamic descriptor slots (each a draw left \
+         out; must be 0), {} swap chain buffers",
         if on() { "on" } else { "off" },
         ahead_share(presents),
         presents[1],
@@ -133,6 +173,8 @@ pub(crate) fn report(frames: f64) {
         ms(lus),
         ln as f64 / frames,
         llong as f64 / 1e3,
+        refused,
+        crate::host::swap_chain_buffers(),
     );
 }
 
@@ -152,10 +194,13 @@ mod tests {
     }
 
     #[test]
-    fn one_more_present_keeps_no_limit_as_none() {
-        assert_eq!(one_more_present(0), 0);
-        assert_eq!(one_more_present(1), 2);
-        assert_eq!(one_more_present(2), 3);
+    fn a_fourth_buffer_unless_a_count_is_asked_for() {
+        // Three buffers by default: four, so the limit of buffers less two is two.
+        assert_eq!(overlap_buffers(false, 3), 4);
+        assert_eq!(overlap_buffers(false, 4), 4);
+        // Asked for: as asked, and the present limit with it.
+        assert_eq!(overlap_buffers(true, 2), 2);
+        assert_eq!(overlap_buffers(true, 3), 3);
     }
 
     #[test]

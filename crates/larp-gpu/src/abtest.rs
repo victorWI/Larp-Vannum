@@ -71,7 +71,8 @@ pub(crate) fn object_direct_now() -> bool {
 
 /// The most host lists in flight before the title's submissions wait.
 pub(crate) fn list_limit() -> usize {
-    // `LARP_FRAME_OVERLAP` keeps one frame's lists more in the air whatever the turn.
+    // `LARP_FRAME_OVERLAP` keeps one frame's lists more in the air whatever the turn, the light
+    // test's too: its reports and the a/b line say `frame_overlap`.
     crate::overlap::list_limit(LIST_LIMIT.load(Relaxed))
 }
 
@@ -287,12 +288,14 @@ pub(crate) fn report() {
             frame_ms = %format!("{:.2}", s.mean_ms),
             p99_ms = %format!("{:.2}", s.p99_ms),
             jitter_ms = %format!("{:.2}", s.jitter_ms),
+            frame_overlap = crate::overlap::on(),
             "light test (F12): the frames of this report ran with"
         ),
         // The two switched first: `scripts/ab_report.py` takes the first as switched every turn
         // and the second every second turn.
         None => tracing::info!(
-            more_lists = list_limit() > crate::host::LATE_MOST,
+            // The turn's own limit: `LARP_FRAME_OVERLAP` holds 384 whatever it is (below).
+            more_lists = LIST_LIMIT.load(Relaxed) > crate::host::LATE_MOST,
             record_priority = RECORD_HIGH.load(Relaxed),
             primary_cores = PRIMARY.load(Relaxed),
             object_direct = OBJECT_DIRECT.load(Relaxed) && crate::bufobj::direct_wanted(),
@@ -309,6 +312,7 @@ pub(crate) fn report() {
             hitches = s.hitches,
             card_used_mb,
             card_budget_mb,
+            frame_overlap = crate::overlap::on(),
             "a/b test (LARP_AB_TEST): the frames of this report ran with"
         ),
     }

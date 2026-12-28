@@ -211,11 +211,14 @@ pub(crate) fn reached(fence: usize, value: u64) {
 }
 
 /// Since the last report, of the title's own fence waits that blocked
-/// ([`title_fence_wait`]): the waits, their microseconds, the longest; the
-/// signals of the fence after the awaited value at their start, summed and
-/// the most; of the waits whose value was signalled, how many, and the
-/// microseconds from that signal to the wait's start, summed.
-static TITLE_WAITS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+/// ([`title_fence_wait`]), each counted when it ends: the waits, their
+/// microseconds, the longest; of those whose value had a signal pending at
+/// their start, how many, the signals of the fence after it, summed and the
+/// most, and the microseconds from that signal to the wait's start, summed;
+/// those whose value the fence had reached by the time it was looked up (the
+/// signal landed between the title's last look and ours); those whose value
+/// no signal brought yet.
+static TITLE_WAITS: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
 
 /// The title waits for `value` of `fence` and `pending` holds its signals
 /// not reached yet: how many it made after the one that brings the value,
@@ -230,8 +233,20 @@ fn ahead_of(pending: &[(usize, u64, Instant)], fence: usize, value: u64) -> (u64
     (after, brings.map(|b| b.2))
 }
 
+/// What a title fence wait found at its start.
+#[derive(Clone, Copy)]
+enum Found {
+    /// A pending signal brings the value: the signals after it, and the
+    /// microseconds since it was made.
+    Signalled(u64, u64),
+    /// The fence had the value already.
+    Reached,
+    /// No signal brings it yet.
+    Unsignalled,
+}
+
 /// A title fence wait being timed ([`title_fence_wait`]).
-pub struct TitleWait(Option<Instant>);
+pub struct TitleWait(Option<(Instant, Found)>);
 
 /// The title's own fence wait blocks on `fence` (the fence object, as its
 /// queue's `Signal` names it) until it holds `value`: timed until what this
@@ -242,47 +257,65 @@ pub fn title_fence_wait(fence: usize, value: u64) -> TitleWait {
         return TitleWait(None);
     }
     let began = Instant::now();
-    let (after, signalled) = {
+    let found = {
         let fences = FENCES.lock().unwrap_or_else(|e| e.into_inner());
-        ahead_of(&fences.pending, fence, value)
+        // Under the lock: a signal that lands has its value stored before
+        // `reached` takes it off the pending ones.
+        if crate::fence::value(fence as crate::object::This) >= value {
+            Found::Reached
+        } else {
+            match ahead_of(&fences.pending, fence, value) {
+                (after, Some(at)) => Found::Signalled(after, began.saturating_duration_since(at).as_micros() as u64),
+                (_, None) => Found::Unsignalled,
+            }
+        }
     };
-    TITLE_WAITS[3].fetch_add(after, Relaxed);
-    TITLE_WAITS[4].fetch_max(after, Relaxed);
-    if let Some(at) = signalled {
-        TITLE_WAITS[5].fetch_add(1, Relaxed);
-        TITLE_WAITS[6].fetch_add(began.saturating_duration_since(at).as_micros() as u64, Relaxed);
-    }
-    TitleWait(Some(began))
+    TitleWait(Some((began, found)))
 }
 
 impl Drop for TitleWait {
     fn drop(&mut self) {
-        let Some(began) = self.0 else { return };
+        let Some((began, found)) = self.0 else { return };
         let us = began.elapsed().as_micros() as u64;
         TITLE_WAITS[0].fetch_add(1, Relaxed);
         TITLE_WAITS[1].fetch_add(us, Relaxed);
         TITLE_WAITS[2].fetch_max(us, Relaxed);
+        match found {
+            Found::Signalled(after, since) => {
+                TITLE_WAITS[3].fetch_add(1, Relaxed);
+                TITLE_WAITS[4].fetch_add(after, Relaxed);
+                TITLE_WAITS[5].fetch_max(after, Relaxed);
+                TITLE_WAITS[6].fetch_add(since, Relaxed);
+            }
+            Found::Reached => {
+                TITLE_WAITS[7].fetch_add(1, Relaxed);
+            }
+            Found::Unsignalled => {
+                TITLE_WAITS[8].fetch_add(1, Relaxed);
+            }
+        }
     }
 }
 
 /// The report's line for the title's own fence waits.
 fn title_waits(frames: f64) {
-    let [n, us, longest, after, most, signalled, since] = TITLE_WAITS.each_ref().map(|c| c.swap(0, Relaxed));
+    let [n, us, longest, signalled, after, most, since, reached, unsignalled] =
+        TITLE_WAITS.each_ref().map(|c| c.swap(0, Relaxed));
     if n == 0 {
         return;
     }
+    let of_signalled = signalled.max(1) as f64;
     tracing::info!(
         "the title's own fence waits that blocked (LARP_CARD_TIMES), per frame over {frames:.0} frames: {:.2} waits, \
-         {:.2} ms, the longest {:.2} ms; at their start the title had signalled the fence {:.1} times after the value it \
-         waited for on average, {most} at most (a frame's signals after it: it waits for the frame before; none: for the \
-         frame it has just sent); that value had been signalled {:.2} ms before on average; {} waits were for a value \
-         not signalled yet",
+         {:.2} ms, the longest {:.2} ms; of {signalled} whose value a signal still to land brings, the title had \
+         signalled the fence {:.1} times after it on average, {most} at most (a frame's signals after it: it waits for \
+         the frame before; none: for the frame it has just sent), and that signal was {:.2} ms old; {reached} found \
+         the value reached as they began (landed meanwhile); {unsignalled} waited for a value not signalled yet",
         n as f64 / frames,
         us as f64 / 1e3 / frames,
         longest as f64 / 1e3,
-        after as f64 / n as f64,
-        since as f64 / 1e3 / signalled.max(1) as f64,
-        n.saturating_sub(signalled),
+        after as f64 / of_signalled,
+        since as f64 / 1e3 / of_signalled,
     );
 }
 

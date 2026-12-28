@@ -12331,11 +12331,11 @@ fn late_threads() {
 /// With [`late`]: waits until `done` says so of the line, looked at each
 /// time flights have landed. Counted as a settle for `why`, and its time
 /// as waiting for the card. The caller may hold the submission lock: the
-/// thread that lands flights never takes it.
-fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
+/// thread that lands flights never takes it. Whether it had to wait.
+fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) -> bool {
     let mut line = line();
     if done(&line) {
-        return;
+        return false;
     }
     LATE_STATS[1].fetch_add(1, Ordering::Relaxed);
     LATE_STATS[why].fetch_add(1, Ordering::Relaxed);
@@ -12362,6 +12362,7 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     if let Some(t) = hitch_detail::enabled() {
         t.relay(why, us);
     }
+    true
 }
 
 /// The single copy slot of [`Host::read_now`]. If signalling or waiting fails,
@@ -16826,8 +16827,9 @@ impl Host {
         if most {
             // Until there are fewer, not until there are none.
             let waiting = std::time::Instant::now();
-            relay_wait(WHY_MOST, |line| line.lists < crate::abtest::list_limit());
-            crate::overlap::lists_waited(waiting.elapsed());
+            if relay_wait(WHY_MOST, |line| line.lists < crate::abtest::list_limit()) {
+                crate::overlap::lists_waited(waiting.elapsed());
+            }
         } else {
             LINE_MOVED.notify_one();
         }
@@ -21570,7 +21572,11 @@ fn buffers() -> u32 {
         // Preserve RTX 50 flip metering and the existing Streamline diagnostic override.
         crate::streamline::buffers()
     } else {
-        *NATIVE.get_or_init(|| parse_swapchain_buffers(std::env::var("LARP_SWAPCHAIN_BUFFERS").ok().as_deref()))
+        *NATIVE.get_or_init(|| {
+            let asked = std::env::var("LARP_SWAPCHAIN_BUFFERS").ok();
+            // `LARP_FRAME_OVERLAP`: a buffer more where none is asked for (`crate::overlap`).
+            crate::overlap::native_buffers(asked.is_some(), parse_swapchain_buffers(asked.as_deref()))
+        })
     }
 }
 
@@ -21708,10 +21714,8 @@ fn present_max_inflight() -> usize {
     let explicit = *LIMIT.get_or_init(|| {
         std::env::var_os("LARP_PRESENT_MAX_INFLIGHT").map(|value| parse_present_max_inflight(&value.to_string_lossy()))
     });
-    let limit =
-        paced_in_flight(explicit, crate::streamline::active(), frame_generation_off(), crate::reflex::presenting_frame(), buffers());
-    // `LARP_FRAME_OVERLAP` raises the default by one frame; a limit asked for stays as asked.
-    if explicit.is_some() { limit } else { crate::overlap::present_limit(limit) }
+    // `LARP_FRAME_OVERLAP` raises it through the buffers: four make it two (`crate::overlap`).
+    paced_in_flight(explicit, crate::streamline::active(), frame_generation_off(), crate::reflex::presenting_frame(), buffers())
 }
 
 /// The present limit as it stands, for the frame overlap's report (`crate::overlap`).
@@ -22707,8 +22711,9 @@ impl Host {
                     // The relay publishes FINISHED before waking us. relay_wait
                     // accounts the GPU wait without draining unrelated flights.
                     let waiting = std::time::Instant::now();
-                    relay_wait(WHY_MOST, |_| FINISHED.load(Ordering::Acquire) >= oldest);
-                    crate::overlap::present_waited(waiting.elapsed());
+                    if relay_wait(WHY_MOST, |_| FINISHED.load(Ordering::Acquire) >= oldest) {
+                        crate::overlap::present_waited(waiting.elapsed());
+                    }
                     finished = FINISHED.load(Ordering::Acquire);
                 }
                 air = p.ahead.iter().filter(|(_, flown)| *flown > finished).count() as u64;
@@ -22872,6 +22877,7 @@ impl Host {
                 presented(hr);
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
                 if held > 1 && hr.0 == 0 && !crate::frame::adaptive_holding() {
+                    crate::overlap::flips_drained();
                     drain_flips(&p.swap_chain, held);
                 }
                 if xefg {
