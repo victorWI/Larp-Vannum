@@ -164,6 +164,8 @@ try {
     Set-FixtureFile 'dist/valid.profdata' 'profile'
     Assert-PackageFailure 'cannot be used with -SkipBuild' @{ PgoProfdata = (Join-Path $fixture 'dist/valid.profdata') }
     Assert-PackageFailure 'cannot be used with -SkipBuild' @{ Toolchain = 'stable' }
+    Assert-PackageFailure 'cannot be used with -SkipBuild' @{ ProfileGenerate = $true }
+    Assert-PackageFailure 'cannot be used together' @{ ProfileGenerate = $true; PgoProfdata = (Join-Path $fixture 'dist/valid.profdata') } -Fresh
     Remove-Item -LiteralPath (Join-Path $fixture 'dist/valid.profdata')
 
     # Exercise an actual native exit code, not a failure to launch a text file.

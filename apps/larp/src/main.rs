@@ -295,7 +295,15 @@ fn main() -> Result<()> {
     #[cfg(windows)]
     tune_allocator();
     // Larp-Vannum: the panels (F9, F10) name our version; VODKA's is in the log and the credits.
+    #[cfg(not(vannum_pgo))]
     larp_gpu::overlay::set_version(env!("VANNUM_VERSION"));
+    // An instrumented build for profile-guided optimisation (scripts/PGO.md) says so there.
+    #[cfg(vannum_pgo)]
+    larp_gpu::overlay::set_version(if preset::count_profile() {
+        concat!(env!("VANNUM_VERSION"), " profile build")
+    } else {
+        concat!(env!("VANNUM_VERSION"), " profile build: counts NOT saved, see log")
+    });
     larp_core::logging::init();
     struct LogFlushGuard;
     impl Drop for LogFlushGuard {

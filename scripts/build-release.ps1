@@ -15,6 +15,9 @@ The launcher is built into <TargetDir>\launcher.
 Merged LLVM profile for vodka.exe only. The runtime toolchain needs llvm-tools to verify it.
 .PARAMETER Toolchain
 Optional rustup toolchain for vodka.exe only (for example, stable).
+.PARAMETER ProfileGenerate
+Larp-Vannum: an instrumented vodka.exe (-C profile-generate and --cfg vannum_pgo) that writes
+what it runs to logs\vodka-*.profraw beside it, for -PgoProfdata later (scripts/PGO.md).
 .PARAMETER SkipBuild
 Packages existing builds. Both must carry a build ID of the current commit, from the same run
 of this script.
@@ -51,6 +54,7 @@ param(
     [switch]$AllowDirty,
     [string]$PgoProfdata,
     [string]$Toolchain,
+    [switch]$ProfileGenerate,
     [switch]$SkipManifestCheck,
     [switch]$Help
 )
@@ -63,8 +67,11 @@ if ($Help) {
 if ($SkipManifestCheck -and -not $SkipBuild) {
     throw '-SkipManifestCheck requires -SkipBuild and is only for packaging tests.'
 }
-if ($SkipBuild -and ($PSBoundParameters.ContainsKey('Toolchain') -or $PSBoundParameters.ContainsKey('PgoProfdata'))) {
-    throw '-Toolchain and -PgoProfdata cannot be used with -SkipBuild.'
+if ($SkipBuild -and ($PSBoundParameters.ContainsKey('Toolchain') -or $PSBoundParameters.ContainsKey('PgoProfdata') -or $ProfileGenerate)) {
+    throw '-Toolchain, -PgoProfdata and -ProfileGenerate cannot be used with -SkipBuild.'
+}
+if ($ProfileGenerate -and $PSBoundParameters.ContainsKey('PgoProfdata')) {
+    throw '-ProfileGenerate and -PgoProfdata cannot be used together.'
 }
 if ($PSBoundParameters.ContainsKey('Toolchain') -and $Toolchain -cnotmatch '\A[A-Za-z0-9._-]+\z') {
     throw 'Invalid -Toolchain. Use only letters, digits, dots, underscores and hyphens.'
@@ -363,6 +370,9 @@ if ($SkipBuild) {
     $selector = @(if ($Toolchain) { "+$Toolchain" })
     $flags = @('-C', 'target-cpu=x86-64-v3')
     if ($PgoProfdata) { $flags += @('-C', "profile-use=$PgoProfdata") }
+    # Larp-Vannum: the cfg names the counts' file and writes it while the game runs. Not a
+    # feature, which would change the symbol names the counts are kept under.
+    if ($ProfileGenerate) { $flags += @('-C', 'profile-generate', '--cfg', 'vannum_pgo') }
     $runtimeEnv = @{
         DXC = $dxc
         RUSTFLAGS = $flags -join ' '
@@ -381,6 +391,7 @@ if ($SkipBuild) {
     # Bind the optional runtime inputs to this build in the checked build log.
     $inputs = [ordered]@{ buildId = $buildId }
     if ($Toolchain) { $inputs.toolchain = $Toolchain }
+    if ($ProfileGenerate) { $inputs.profileGenerate = $true }
     if ($PgoProfdata) {
         $inputs.pgoProfdata = $profileArgument
         $inputs.pgoProfdataSha256 = (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -389,7 +400,7 @@ if ($SkipBuild) {
     if ($PgoProfdata -and (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash -ne $inputs.pgoProfdataSha256) {
         throw 'PGO profile changed during the runtime build.'
     }
-    if ($Toolchain -or $PgoProfdata) {
+    if ($Toolchain -or $PgoProfdata -or $ProfileGenerate) {
         Write-Host "Runtime build inputs: $($inputs | ConvertTo-Json -Compress)"
     }
 
