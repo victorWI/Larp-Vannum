@@ -21578,7 +21578,8 @@ fn buffers() -> u32 {
             // A count only counts as asked when it reads as one; with frame generation or a present
             // limit set by hand the limit is not ours to raise, so neither is the buffer count.
             let asked_count = asked.as_deref().and_then(|v| v.trim().parse::<u32>().ok()).is_some();
-            let fixed = crate::xefg::on() || std::env::var_os("LARP_PRESENT_MAX_INFLIGHT").is_some();
+            let fixed = crate::xefg::on() || crate::dlssfg::fsr_wanted() || crate::dlssfg::dlss_wanted_count() != 0
+                || std::env::var_os("LARP_PRESENT_MAX_INFLIGHT").is_some();
             crate::overlap::native_buffers(asked_count || fixed, parse_swapchain_buffers(asked.as_deref()))
         })
     }

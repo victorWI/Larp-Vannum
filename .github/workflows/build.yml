@@ -55,7 +55,9 @@ jobs:
       # go into every symbol name). This fingerprint names them; counts of another are left out.
       - name: Profile fingerprint
         run: |
-          $text = ((rustc -vV) -join "`n") + "`n" + [IO.File]::ReadAllText((Resolve-Path 'Cargo.lock'))
+          $version = (rustc -vV) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^rustc ') { throw "No toolchain for the fingerprint: $version" }
+          $text = $version + "`n" + [IO.File]::ReadAllText((Resolve-Path 'Cargo.lock'))
           $bytes = [Text.Encoding]::UTF8.GetBytes($text.Replace("`r`n", "`n"))
           $fp = ([BitConverter]::ToString([Security.Cryptography.SHA256]::HashData($bytes)) -replace '-', '').Substring(0, 16).ToLowerInvariant()
           Write-Host "Profile fingerprint: $fp"

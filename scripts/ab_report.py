@@ -70,7 +70,7 @@ def stamp(line):
     if not m:
         return None
     from datetime import datetime
-    return datetime.fromisoformat(m[1]).timestamp()
+    return datetime.fromisoformat(m[1] + "+00:00").timestamp()
 
 
 def read(path):
@@ -280,14 +280,17 @@ def rounds(paths):
 
 
 def left_out():
+    """Says what [`read`] left out of the log read last, and starts the count again."""
     if any(LEFT_OUT.values()):
         print("Left out as clouded: " + ", ".join(f"{n} {k}" for k, n in LEFT_OUT.items() if n) + "\n")
+    for k in LEFT_OUT:
+        LEFT_OUT[k] = 0
 
 
 def main():
     if len(sys.argv) > 2:
         rounds(sys.argv[1:])
-        for k in LEFT_OUT:  # counted again below, once per log
+        for k in LEFT_OUT:  # counted again below, for each log
             LEFT_OUT[k] = 0
     for path in sys.argv[1:]:
         if len(sys.argv) > 2:
@@ -296,7 +299,7 @@ def main():
         ab(rows, names)
         settings(rows)
         programs(path)
-    left_out()
+        left_out()
 
 
 main()

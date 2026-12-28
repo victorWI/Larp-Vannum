@@ -152,7 +152,7 @@ pub(crate) fn report(frames: f64) {
     let refused = REFUSED.swap(0, Relaxed);
     if presents.iter().sum::<u64>() == 0 {
         // Tables refused while no present was counted still have to be said.
-        if refused > 0 {
+        if refused > 0 && on() {
             tracing::warn!(refused, "frame overlap: tables refused for want of dynamic descriptor slots (must be 0)");
         }
         return;

@@ -38,10 +38,11 @@ const FILE: &str = "vannum.ini";
 /// The starts of the game so far in a test run (the launcher removes it when the run is turned on).
 pub(crate) const ROUND_FILE: &str = "measure-round.txt";
 /// The rounds of a test run, one per start, in turn.
-const ROUNDS: [(char, &[(&str, &str)]); 3] = [
+const ROUNDS: [(char, &[(&str, &str)]); 4] = [
     ('A', &[]),
     ('B', &[("LARP_SUBMIT_AHEAD", "1")]),
     ('C', &[("LARP_ASYNC_COMPUTE", "1")]),
+    ('D', &[("LARP_FRAME_OVERLAP", "1")]),
 ];
 /// While this file is beside the executable, the run is a measuring run:
 /// the card's time is summed by what ran and said in the log every few
@@ -256,12 +257,16 @@ fn write_counts() {
     }
 }
 
-/// The last write, just before the process ends (`larp_hle` lifecycle). Waits two seconds at
-/// most for a write under way.
+/// The last write, just before the process ends (`larp_hle` lifecycle). Waits about six seconds
+/// at most for a write under way (a fat-LTO profile is read, merged and rewritten), well inside
+/// the 20 s exit watchdog. Once only: a second call returns at once.
 #[cfg(vannum_pgo)]
 fn last_counts() {
-    // Up to 10 s: a fat-LTO profile is read, merged and rewritten, which a slow disk drags out.
-    for _ in 0..1000 {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    for _ in 0..400 {
         let held = match WRITING.try_lock() {
             Ok(held) => held,
             Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
@@ -396,7 +401,7 @@ mod tests {
         again.logs(&dir, true);
         assert!(!log.exists());
         assert_eq!(std::fs::read_to_string(dir.join("logs/vannum-measure-A-previous.log")).unwrap(), "first");
-        // The next starts are rounds B and C, then A again; their choices win over the launcher's.
+        // The next starts are rounds B, C and D, then A again; their choices win over the launcher's.
         let forced = |p: &Preset, key: &str| p.forced.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
         let mut b = Preset::default();
         b.measure(&dir);
@@ -406,6 +411,9 @@ mod tests {
         c.measure(&dir);
         assert_eq!((c.round, forced(&c, "LARP_ASYNC_COMPUTE").as_deref()), (Some('C'), Some("1")));
         assert_eq!(get(&c, "LARP_ASYNC_COMPUTE"), None);
+        let mut d = Preset::default();
+        d.measure(&dir);
+        assert_eq!((d.round, forced(&d, "LARP_FRAME_OVERLAP").as_deref()), (Some('D'), Some("1")));
         let mut a = Preset::default();
         a.measure(&dir);
         assert_eq!(a.round, Some('A'));
