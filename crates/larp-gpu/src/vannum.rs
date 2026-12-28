@@ -49,6 +49,15 @@ pub const SWITCHES: &[Switch] = &[
         live: true,
     },
     Switch {
+        // As `crate::tuning::SWITCH`; written out for the launcher, which reads this list.
+        key: "LARP_TUNED_PROGRAMS",
+        label: "Tested programs",
+        about: "Runs the fastest build of each heavy program that the program test found on this card. Nothing before a test.",
+        choices: ON_OFF,
+        unset: "1",
+        live: true,
+    },
+    Switch {
         key: "LARP_AUTO_DETAIL",
         label: "Automatic draw distance",
         about: "Under this frame rate, far objects and grass go down to 70 percent. They can pop in and out.",
@@ -270,6 +279,7 @@ pub fn pick(i: usize, to: usize) -> std::io::Result<bool> {
             "LARP_HEAP_DIRECT" => crate::abtest::set_heap_direct(value),
             "LARP_RT_SPREAD_UPDATES" => crate::rtspread::set(value == "1"),
             "LARP_LIGHT_PROGRAMS" => crate::pipeline::sorts::choose(value),
+            crate::tuning::SWITCH => crate::pipeline::sorts::use_saved(value == "1"),
             _ => {}
         }
     }
@@ -279,7 +289,7 @@ pub fn pick(i: usize, to: usize) -> std::io::Result<bool> {
 
 /// The sorts of light programs there are, for the light test (F12 in a measuring run).
 pub fn light_sorts() -> impl ExactSizeIterator<Item = &'static str> {
-    crate::pipeline::sorts::SORTS.iter().map(|s| s.0)
+    crate::pipeline::sorts::SORTS[..crate::pipeline::sorts::LIGHT_SORTS].iter().map(|s| s.0)
 }
 
 /// Has all of them made.
@@ -295,7 +305,7 @@ pub fn light_sort_made(at: usize, waited: bool) -> Option<usize> {
 
 /// How far the making is, 0 to 1.
 pub fn light_sorts_progress() -> f32 {
-    crate::pipeline::sorts::progress()
+    crate::pipeline::sorts::light_progress()
 }
 
 /// The test's own in place of the player's pick; `None`: the pick again.
@@ -336,6 +346,7 @@ mod vannum_switch_tests {
         assert_eq!(text_for(&SWITCHES[0], "1"), "on");
         assert_eq!(text_for(&SWITCHES[0], "7"), "7");
         assert_eq!(text_for(&SWITCHES[0], ""), "automatic");
+        assert!(SWITCHES.iter().any(|s| s.key == crate::tuning::SWITCH && s.live));
     }
 
     #[test]

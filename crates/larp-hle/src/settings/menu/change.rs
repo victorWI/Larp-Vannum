@@ -147,16 +147,23 @@ pub(super) fn edit(s: &mut State, item: Item, action: Action, now: Instant) -> b
 /// and the run takes it now or at the next start, as the switch says.
 fn vannum_edit(s: &mut State, i: usize, action: Action) -> bool {
     use larp_gpu::vannum;
-    if i == vannum::SWITCHES.len() + 1 {
+    if i == vannum::SWITCHES.len() + 1 || i == vannum::SWITCHES.len() + 2 {
         if action != Action::Press {
             return false;
         }
+        let programs = i == vannum::SWITCHES.len() + 2;
         if !larp_gpu::abtest::on() {
             s.menu.report(Err("Only in a test run: turn it on on the launcher's Logs page.".into()), "");
-        } else {
-            let stopping = crate::settings::test_running();
+        } else if crate::settings::test_running() {
+            // Either row stops the test that runs.
             crate::settings::start_test();
-            s.menu.report(Ok(()), if stopping { "Light test stopped." } else { "Light test asked: close this menu and stand still." });
+            s.menu.report(Ok(()), "Test stopped.");
+        } else if programs {
+            crate::settings::start_program_test();
+            s.menu.report(Ok(()), "Program test asked: close this menu and stand still.");
+        } else {
+            crate::settings::start_test();
+            s.menu.report(Ok(()), "Light test asked: close this menu and stand still.");
         }
         return true;
     }

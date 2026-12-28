@@ -34,9 +34,9 @@
 //! 1.6 ms a frame on an RX 6650 XT, and the moving shapes of ray tracing every second frame,
 //! worth 0.05.)
 //!
-//! The light test (`larp_hle::settings`, F12 in a measuring run) uses the same reports:
-//! while it runs both choices stay as they are set and each report says what was tried.
-//! `scripts/ab_report.py` reads both.
+//! The light test (`larp_hle::settings`, F12 in a measuring run) and the program test
+//! (`crate::tuning`) use the same reports: while one runs both choices stay as they are set and
+//! each report says what was tried. `scripts/ab_report.py` reads all of them.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -194,8 +194,8 @@ pub(crate) fn spacing(gaps: &[u32]) -> Spacing {
 }
 /// Reports so far.
 static TURN: AtomicU32 = AtomicU32::new(0);
-/// What the settings' test has in the title now; `None` while it does not run.
-static TRIED: Mutex<Option<String>> = Mutex::new(None);
+/// Which of the settings' tests runs and what it has in the title now; `None` while none runs.
+static TRIED: Mutex<Option<(&'static str, String)>> = Mutex::new(None);
 static TRYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn asked(test: Option<&str>, times: Option<&str>) -> bool {
@@ -217,10 +217,11 @@ pub fn reports() -> u32 {
     TURN.load(Relaxed)
 }
 
-/// What the settings' test tries from here on (`None`: it has ended).
-pub fn tries(what: Option<String>) {
+/// What the settings' test `test` (as the log calls it) tries from here on (`None`: it has
+/// ended).
+pub fn tries(test: &'static str, what: Option<String>) {
     TRYING.store(what.is_some(), Relaxed);
-    *TRIED.lock().unwrap_or_else(|e| e.into_inner()) = what;
+    *TRIED.lock().unwrap_or_else(|e| e.into_inner()) = what.map(|what| (test, what));
 }
 
 
@@ -280,13 +281,13 @@ pub(crate) fn report() {
     let card = crate::cardmem::figures();
     let (card_used_mb, card_budget_mb) = card.map_or((0, 0), |f| (f.used >> 20, f.budget >> 20));
     match tried {
-        Some(setting) => tracing::info!(
+        Some((test, setting)) => tracing::info!(
             setting,
             frames = s.frames,
             frame_ms = %format!("{:.2}", s.mean_ms),
             p99_ms = %format!("{:.2}", s.p99_ms),
             jitter_ms = %format!("{:.2}", s.jitter_ms),
-            "light test (F12): the frames of this report ran with"
+            "{test}: the frames of this report ran with"
         ),
         // The two switched first: `scripts/ab_report.py` takes the first as switched every turn
         // and the second every second turn.

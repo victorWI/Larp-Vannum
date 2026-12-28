@@ -13,9 +13,16 @@
 //! or when it is first picked, and the usual ones run until then. A dispatch asks once which one it runs with and is bound by that
 //! one's own layout, so a switch between two dispatches is like the title binding another
 //! pipeline.
+//!
+//! 0.5.17: the program test (`crate::tuning`) does the same for any compute program it finds
+//! heavy, in a place of its own ([`TUNED`]), and what it found is made at the next start as
+//! the light pick is. Every compute pipeline of a measuring run, and of programs with a saved
+//! pick, asks a [`Cell`] of its program at each dispatch: the test gives a program its place
+//! after the title has made its pipelines.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use larp_shader::emit::recipe::{Recipe, translate_as};
 
@@ -29,7 +36,7 @@ const fn profile(name: &'static str) -> Recipe {
 /// What the variable, the menu and the log call each, and how it is translated. The first is
 /// the run's own. "balanced" keeps more of what loops share, but little enough for the
 /// registers: for where the light one shows dark spots, if it is the light one that does.
-pub(crate) const SORTS: [(&str, Recipe); 5] = [
+pub(crate) const SORTS: [(&str, Recipe); 7] = [
     ("vodka", Recipe { passes: None, profile: None, plain: false, unpromoted: false, wave32: false }),
     ("light", profile("aggressive")),
     ("balanced", profile("balanced")),
@@ -37,7 +44,14 @@ pub(crate) const SORTS: [(&str, Recipe); 5] = [
     // street) was not made in either of the two above after minutes.
     ("nohoist", profile("nohoist")),
     ("remat", profile("rematonly")),
+    // 0.5.17, for the program test alone: the same clean-ups mixed in two more ways. Each
+    // profile only moves where values are made and how often (what is shared, hoisted or made
+    // again); none of them changes a number. The wide loads and waves of 32 are left out.
+    ("nofixed", profile("nofixed")),
+    ("aggremat", profile("aggressiveremat")),
 ];
+/// The sorts the light switch and the light test know: the first five.
+pub(crate) const LIGHT_SORTS: usize = 5;
 
 /// The first [`PROVEN`] follow the player's pick: `IrradianceCache_Shade`, the four that go up
 /// and down with it, and `IrradianceCache_ShadeSecondary`, the same code at other offsets. The
@@ -49,14 +63,100 @@ const PROGRAMS: [&str; 7] = [
     "39f0e9aeb156a61c",
 ];
 const PROVEN: usize = 6;
+/// Places after [`PROGRAMS`] for the programs the program test tries or picked a sort for.
+const TUNED: usize = 16;
+pub(crate) const PLACES: usize = PROGRAMS.len() + TUNED;
+static TUNED_HASH: [OnceLock<String>; TUNED] = [const { OnceLock::new() }; TUNED];
 
-/// The place of a pipeline's program among [`PROGRAMS`], asked once as the title makes it.
-pub(super) fn place(shaders: &[Arc<Shader>]) -> Option<u8> {
+/// The program at `place`, while it has one.
+pub(crate) fn hash_of(place: usize) -> Option<&'static str> {
+    match place.checked_sub(PROGRAMS.len()) {
+        None => Some(PROGRAMS[place]),
+        Some(tuned) => TUNED_HASH.get(tuned)?.get().map(String::as_str),
+    }
+}
+
+/// Whether the program follows the player's "Light programs" pick: the program test leaves
+/// those to it.
+pub(crate) fn follows_light(hash: &str) -> bool {
+    PROGRAMS[..PROVEN].contains(&hash)
+}
+
+/// What the pipelines of one compute program ask at each dispatch: 1 more than its place,
+/// 0 while it has none.
+pub(crate) struct Cell(AtomicU8);
+const _: () = assert!(PLACES < u8::MAX as usize);
+
+impl Cell {
+    #[inline(always)]
+    pub(super) fn place(&self) -> Option<u8> {
+        self.0.load(Relaxed).checked_sub(1)
+    }
+}
+
+/// The cells by program, filled at the first compute pipeline (with the saved picks).
+static CELLS: Mutex<Option<HashMap<String, &'static Cell>>> = Mutex::new(None);
+
+fn cells() -> std::sync::MutexGuard<'static, Option<HashMap<String, &'static Cell>>> {
+    CELLS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The cell of a pipeline's program, asked once as the title makes it; `None` for one that
+/// cannot come to have a place in this run.
+pub(super) fn place(shaders: &[Arc<Shader>]) -> Option<&'static Cell> {
     let [shader] = shaders else { return None };
     if shader.stage != "compute" {
         return None;
     }
-    PROGRAMS.iter().position(|p| *p == shader.hash).map(|i| i as u8)
+    let mut cells = cells();
+    let cells = cells.get_or_insert_with(first_cells);
+    if let Some(cell) = cells.get(&shader.hash) {
+        return Some(cell);
+    }
+    let fixed = PROGRAMS.iter().position(|p| *p == shader.hash);
+    // Others only where the program test can come to them.
+    if fixed.is_none() && !crate::abtest::on() {
+        return None;
+    }
+    let cell: &'static Cell = Box::leak(Box::new(Cell(AtomicU8::new(fixed.map_or(0, |at| at as u8 + 1)))));
+    cells.insert(shader.hash.clone(), cell);
+    Some(cell)
+}
+
+/// The cells there are before the title makes a pipeline: those of the saved picks.
+fn first_cells() -> HashMap<String, &'static Cell> {
+    let mut cells = HashMap::new();
+    for (hash, sort) in crate::tuning::saved() {
+        if let Some(place) = assign(&mut cells, &hash) {
+            SAVED[place].store(sort, Relaxed);
+        }
+    }
+    cells
+}
+
+/// Gives the program a place, the one it has if it has one. `None`: the places are full.
+fn assign(cells: &mut HashMap<String, &'static Cell>, hash: &str) -> Option<usize> {
+    let cell = *cells.entry(hash.to_owned()).or_insert_with(|| Box::leak(Box::new(Cell(AtomicU8::new(0)))));
+    if let Some(place) = cell.place() {
+        return Some(usize::from(place));
+    }
+    let place = match PROGRAMS.iter().position(|p| *p == hash) {
+        Some(fixed) => fixed,
+        None => {
+            let free = TUNED_HASH.iter().position(|h| h.get().is_none())?;
+            let _ = TUNED_HASH[free].set(hash.to_owned());
+            PROGRAMS.len() + free
+        }
+    };
+    cell.0.store(place as u8 + 1, Relaxed);
+    Some(place)
+}
+
+/// The program test's: `hash` gets a place, and its pipelines go by it from their next
+/// dispatch on. `None`: every place is taken.
+pub(crate) fn register(hash: &str) -> Option<usize> {
+    let mut cells = cells();
+    assign(cells.get_or_insert_with(first_cells), hash)
 }
 
 /// A pipeline once it is made; `None` in it: it could not be.
@@ -66,8 +166,11 @@ unsafe impl Send for Slot {}
 // SAFETY: as above.
 unsafe impl Sync for Slot {}
 
-static MADE: [[Slot; SORTS.len()]; PROGRAMS.len()] =
-    [const { [const { Slot(OnceLock::new()) }; SORTS.len()] }; PROGRAMS.len()];
+static MADE: [[Slot; SORTS.len()]; PLACES] = [const { [const { Slot(OnceLock::new()) }; SORTS.len()] }; PLACES];
+/// The program test's pick by place, a place in [`SORTS`]; 0: none.
+static SAVED: [AtomicUsize; PLACES] = [const { AtomicUsize::new(0) }; PLACES];
+/// Whether the saved picks run ("Tested programs", `LARP_TUNED_PROGRAMS`); 2: not asked yet.
+static USE_SAVED: AtomicU8 = AtomicU8::new(2);
 /// Which of [`SORTS`] runs; `usize::MAX`: not asked of the variable yet.
 static CHOSEN: AtomicUsize = AtomicUsize::new(usize::MAX);
 
@@ -93,43 +196,92 @@ pub(crate) fn choose(name: &str) {
     }
 }
 
-/// While the light test holds another one (F12 in a measuring run): 1 more than its place.
-static HELD: AtomicUsize = AtomicUsize::new(0);
+/// "Tested programs" on or off, from the next dispatch on.
+pub(crate) fn use_saved(on: bool) {
+    USE_SAVED.store(u8::from(on), Relaxed);
+}
 
+fn saved_on() -> bool {
+    match USE_SAVED.load(Relaxed) {
+        2 => {
+            let on = std::env::var(crate::tuning::SWITCH).map_or(true, |v| v.trim() != "0");
+            USE_SAVED.store(u8::from(on), Relaxed);
+            on
+        }
+        on => on == 1,
+    }
+}
+
+/// The program test's pick for `place` from now on, kept in its file by `crate::tuning`.
+pub(crate) fn set_saved(place: usize, at: usize) {
+    SAVED[place].store(at, Relaxed);
+}
+
+/// The sort the program at `place` runs with outside the tests: the player's light pick for
+/// those that follow it, else the program test's.
+pub(crate) fn own(place: usize) -> usize {
+    match place {
+        _ if place < PROVEN => chosen(),
+        _ if saved_on() => SAVED[place].load(Relaxed),
+        _ => 0,
+    }
+}
+
+/// While a test holds another one, by place: 1 more than its place in [`SORTS`].
+static HELD: [AtomicUsize; PLACES] = [const { AtomicUsize::new(0) }; PLACES];
+
+/// The light test's: all of [`PROGRAMS`] on sort `at`; `None`: as before.
 pub(crate) fn hold(at: Option<usize>) {
-    HELD.store(at.map_or(0, |at| at + 1), Relaxed);
+    for place in 0..PROGRAMS.len() {
+        hold_place(place, at);
+    }
+}
+
+/// The program test's: one program on sort `at`; `None`: as before.
+pub(crate) fn hold_place(place: usize, at: Option<usize>) {
+    HELD[place].store(at.map_or(0, |at| at + 1), Relaxed);
 }
 
 fn now(place: usize) -> usize {
-    match HELD.load(Relaxed) {
-        0 if place < PROVEN => chosen(),
-        0 => 0,
+    match HELD[place].load(Relaxed) {
+        0 => own(place),
         held => held - 1,
     }
 }
 
-/// The programs the title has run, and by bit the sorts asked for.
-static USED: [OnceLock<Arc<Shader>>; PROGRAMS.len()] = [const { OnceLock::new() }; PROGRAMS.len()];
-static WANTED: AtomicUsize = AtomicUsize::new(0);
+/// The programs the title has run, and by place by bit the sorts asked for.
+static USED: [OnceLock<Arc<Shader>>; PLACES] = [const { OnceLock::new() }; PLACES];
+static WANTED: [AtomicUsize; PLACES] = [const { AtomicUsize::new(0) }; PLACES];
 
-/// Has every sort made, for the light test.
+/// Has every sort the light test knows made for [`PROGRAMS`].
 pub(crate) fn want_all() {
-    want(ALL);
+    for place in 0..PROGRAMS.len() {
+        want(place, (1 << LIGHT_SORTS) - 1);
+    }
 }
-const ALL: usize = (1 << SORTS.len()) - 1;
 
-fn want(bits: usize) {
-    if WANTED.load(Relaxed) & bits != bits {
-        WANTED.fetch_or(bits, Relaxed);
+/// Has every sort made for the program at `place`, for the program test.
+pub(crate) fn want_every(place: usize) {
+    want(place, (1 << SORTS.len()) - 1);
+}
+
+fn want(place: usize, bits: usize) {
+    if WANTED[place].load(Relaxed) & bits != bits {
+        WANTED[place].fetch_or(bits, Relaxed);
         worker();
     }
 }
 
-/// How far the making of all that is wanted is, 0 to 1.
-pub(crate) fn progress() -> f32 {
-    let wanted = WANTED.load(Relaxed);
+/// How far the making for the light test is, 0 to 1.
+pub(crate) fn light_progress() -> f32 {
+    progress(0..PROGRAMS.len())
+}
+
+/// How far the making of all that is wanted for `places` is, 0 to 1.
+pub(crate) fn progress(places: impl Iterator<Item = usize>) -> f32 {
     let (mut done, mut all) = (0, 0);
-    for place in (0..PROGRAMS.len()).filter(|&p| USED[p].get().is_some()) {
+    for place in places.filter(|&p| USED[p].get().is_some()) {
+        let wanted = WANTED[place].load(Relaxed);
         for at in (1..SORTS.len()).filter(|at| wanted & (1 << at) != 0) {
             all += 1;
             done += usize::from(MADE[place][at].0.get().is_some());
@@ -138,29 +290,36 @@ pub(crate) fn progress() -> f32 {
     if all == 0 { 0.0 } else { done as f32 / all as f32 }
 }
 
-/// Whether sort `at` is there for the programs the title runs: `None` while some are still
-/// being made, else how many of them have it. `waited`: those still being made count as not
-/// made (0.5.7: three translations of the test's ran for minutes, and the test waited).
+/// Whether sort `at` is there for the light programs the title runs: `None` while some are
+/// still being made, else how many of them have it. `waited`: those still being made count as
+/// not made (0.5.7: three translations of the test's ran for minutes, and the test waited).
 pub(crate) fn made(at: usize, waited: bool) -> Option<usize> {
     let mut n = 0;
-    for (place, _) in USED.iter().enumerate().filter(|(_, s)| s.get().is_some()) {
-        n += usize::from(match MADE[place][at].0.get() {
-            _ if at == 0 => true,
-            Some(made) => made.is_some(),
-            None if waited => false,
-            None => return None,
-        });
+    for place in (0..PROGRAMS.len()).filter(|&p| USED[p].get().is_some()) {
+        n += usize::from(made_at(place, at, waited)?);
     }
     Some(n)
 }
 
+/// Whether the program at `place` has sort `at`: `None` while it is being made or the title
+/// has not run the program since it got its place, unless `waited`.
+pub(crate) fn made_at(place: usize, at: usize, waited: bool) -> Option<bool> {
+    match MADE[place][at].0.get() {
+        _ if at == 0 => Some(true),
+        Some(made) => Some(made.is_some()),
+        None if waited => Some(false),
+        None => None,
+    }
+}
+
 /// The title makes a pipeline of the program at `place`, long before the world is there: the
-/// player's pick of it is made from now on.
+/// player's pick of it, or the program test's, is made from now on.
 pub(super) fn created(place: u8, shader: &Arc<Shader>) {
     let place = usize::from(place);
-    if place < PROVEN && chosen() != 0 {
+    let own = own(place);
+    if own != 0 {
         let _ = USED[place].set(Arc::clone(shader));
-        want(1 << chosen());
+        want(place, 1 << own);
     }
 }
 
@@ -177,7 +336,7 @@ pub(super) fn picked<'a>(place: u8, shader: &Arc<Shader>, usual: &'a HostPipelin
     match MADE[place][at].0.get() {
         Some(made) => made.as_ref().unwrap_or(usual),
         None => {
-            want(1 << at);
+            want(place, 1 << at);
             usual
         }
     }
@@ -213,8 +372,8 @@ fn worker() {
 }
 
 /// Which are being made or were.
-static TAKEN: [[AtomicBool; SORTS.len()]; PROGRAMS.len()] =
-    [const { [const { AtomicBool::new(false) }; SORTS.len()] }; PROGRAMS.len()];
+static TAKEN: [[AtomicBool; SORTS.len()]; PLACES] =
+    [const { [const { AtomicBool::new(false) }; SORTS.len()] }; PLACES];
 
 /// What is being made and not yet done, by program and sort, for the log of a test that waited.
 pub(crate) fn still_making() -> Vec<String> {
@@ -222,7 +381,7 @@ pub(crate) fn still_making() -> Vec<String> {
     for (place, sorts) in TAKEN.iter().enumerate() {
         for (at, taken) in sorts.iter().enumerate() {
             if taken.load(Relaxed) && MADE[place][at].0.get().is_none() {
-                all.push(format!("{} {}", PROGRAMS[place], SORTS[at].0));
+                all.push(format!("{} {}", hash_of(place).unwrap_or("?"), SORTS[at].0));
             }
         }
     }
@@ -230,11 +389,9 @@ pub(crate) fn still_making() -> Vec<String> {
 }
 
 fn make_next() {
-    let wanted = WANTED.load(Relaxed);
-    let next = (1..SORTS.len()).filter(|at| wanted & (1 << at) != 0).find_map(|at| {
-        let place = (0..PROGRAMS.len()).find(|&p| {
-            // Out of the test only what the pick is for.
-            (p < PROVEN || wanted == ALL) && USED[p].get().is_some() && !TAKEN[p][at].swap(true, Relaxed)
+    let next = (1..SORTS.len()).find_map(|at| {
+        let place = (0..PLACES).find(|&p| {
+            WANTED[p].load(Relaxed) & (1 << at) != 0 && USED[p].get().is_some() && !TAKEN[p][at].swap(true, Relaxed)
         })?;
         Some((place, at))
     });
@@ -311,5 +468,26 @@ mod light_program_tests {
         assert_eq!(sort_of("nothing"), None);
         assert!((1..PROGRAMS.len()).all(|i| !PROGRAMS[..i].contains(&PROGRAMS[i])));
         assert!(PROGRAMS.iter().all(|p| p.len() == 16 && u64::from_str_radix(p, 16).is_ok()));
+        assert!(LIGHT_SORTS <= SORTS.len() && SORTS.len() < usize::BITS as usize);
+        for (name, _) in crate::vannum::SWITCHES.iter().find(|s| s.key == "LARP_LIGHT_PROGRAMS").unwrap().choices {
+            assert!(sort_of(name).is_some_and(|at| at < LIGHT_SORTS), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_program_keeps_its_place_and_the_places_run_out() {
+        let mut cells = HashMap::new();
+        assert_eq!(assign(&mut cells, PROGRAMS[6]), Some(6));
+        let first = assign(&mut cells, "00000000000000a1").unwrap();
+        assert!(first >= PROGRAMS.len());
+        assert_eq!(assign(&mut cells, "00000000000000a1"), Some(first));
+        assert_eq!(cells["00000000000000a1"].place(), Some(first as u8));
+        assert_eq!(hash_of(first), Some("00000000000000a1"));
+        let mut n = 0;
+        while assign(&mut cells, &format!("{n:016x}")).is_some() {
+            n += 1;
+        }
+        assert!(n < TUNED);
+        assert_eq!(cells[&format!("{n:016x}")].place(), None);
     }
 }

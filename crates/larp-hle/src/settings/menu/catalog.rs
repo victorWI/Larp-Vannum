@@ -40,7 +40,8 @@ pub(super) enum Item {
     Option(&'static str),
     Control(Id),
     /// A Vannum switch by its place in `larp_gpu::vannum::SWITCHES`; one past the last: the row
-    /// that forgets the player's picks; two past: the light test of a test run.
+    /// that forgets the player's picks; two past: the light test of a test run; three past: its
+    /// program test.
     Vannum(usize),
 }
 
@@ -83,7 +84,7 @@ fn vannum_groups() -> &'static [Group] {
                 title: "Test run",
                 note: Some("Only while the launcher's test run is on. Stand still in a busy street first."),
                 major: false,
-                items: Vec::leak(vec![Item::Vannum(n + 1)]),
+                items: Vec::leak(vec![Item::Vannum(n + 1), Item::Vannum(n + 2)]),
             },
             group("Defaults", Vec::leak(vec![Item::Vannum(n)])),
         ]
@@ -628,7 +629,7 @@ mod tests {
             Id::PromptStyle, Id::ResetDefaults,
         ].map(Item::Control));
         expected.extend((0..mnk::CONTROLS.len()).map(|i| Item::Control(Id::Bind(i))));
-        expected.extend((0..=larp_gpu::vannum::SWITCHES.len() + 1).map(Item::Vannum));
+        expected.extend((0..=larp_gpu::vannum::SWITCHES.len() + 2).map(Item::Vannum));
 
         for tab in Tab::ALL {
             let mut labels = std::collections::HashSet::new();
@@ -643,6 +644,7 @@ mod tests {
                     }
                     Item::Control(id) => controls::words(id),
                     Item::Vannum(i) if i == larp_gpu::vannum::SWITCHES.len() + 1 => ("Light test", "Tries each light program."),
+                    Item::Vannum(i) if i == larp_gpu::vannum::SWITCHES.len() + 2 => ("Program test", "Tries the heaviest programs."),
                     Item::Vannum(i) => larp_gpu::vannum::SWITCHES.get(i)
                         .map_or(("Back to what Vannum recommends", "Forgets every pick."), |s| (s.label, s.about)),
                 };

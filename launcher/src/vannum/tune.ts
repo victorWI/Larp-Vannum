@@ -31,7 +31,7 @@ export function renderVannumSection(): string {
   if (!state.vannumSwitches) return `<p class="vcard-text">Reading the Vannum switches…</p>`
   const [master, ...rest] = state.vannumSwitches
   const groups: [string, (k: string) => boolean][] = [
-    ['Speed', k => ['LARP_LIGHT_PROGRAMS', 'LARP_AUTO_DETAIL', 'LARP_RT_SPREAD_UPDATES', 'LARP_HEAP_DIRECT', 'LARP_THIN_STREAM_YIELD'].includes(k)],
+    ['Speed', k => ['LARP_LIGHT_PROGRAMS', 'LARP_TUNED_PROGRAMS', 'LARP_AUTO_DETAIL', 'LARP_RT_SPREAD_UPDATES', 'LARP_HEAP_DIRECT', 'LARP_THIN_STREAM_YIELD'].includes(k)],
     ['Video memory and textures', k => ['stream_budget', 'LARP_STREAM_STEADY', 'LARP_STREAM_ROOM', 'LARP_ALIAS_OVERLAP_LIMIT', 'LARP_COPY_CAP_MB', 'LARP_RESIDENCY_PRIORITY', 'LARP_ALIAS_KEEP_HEAP', 'LARP_PRELOAD_NO_DEPTH'].includes(k)],
   ]
   const used = new Set<string>()

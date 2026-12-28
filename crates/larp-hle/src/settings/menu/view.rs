@@ -185,7 +185,7 @@ fn setting(s: &State, item: Item) -> Setting {
 /// A Vannum switch's row, or the row that forgets the picks.
 fn vannum_setting(s: &State, i: usize) -> Setting {
     use larp_gpu::vannum;
-    if i == vannum::SWITCHES.len() + 1 {
+    if i == vannum::SWITCHES.len() + 1 || i == vannum::SWITCHES.len() + 2 {
         let control = if !larp_gpu::abtest::on() {
             Control::Fixed("Test run only".into())
         } else if crate::settings::test_running() {
@@ -193,6 +193,9 @@ fn vannum_setting(s: &State, i: usize) -> Setting {
         } else {
             Control::Button("Start".into())
         };
+        if i == vannum::SWITCHES.len() + 2 {
+            return Setting { label: "Program test".into(), control, tag: None, changed: false };
+        }
         return Setting { label: "Light test".into(), control, tag: Some("F12".into()), changed: false };
     }
     let Some(switch) = vannum::SWITCHES.get(i) else {
@@ -219,6 +222,16 @@ fn vannum_info(i: usize) -> Info {
             about: "Tries each light program for a few seconds while you stand still, and takes a picture of each. \
                     The same as F12 in a test run. About four minutes."
                 .into(),
+            ..Info::default()
+        };
+    }
+    if i == vannum::SWITCHES.len() + 2 {
+        return Info {
+            title: "Program test".into(),
+            about: "Tries the heaviest programs of this place in every way they can be built, while you stand still. \
+                    Keeps what is clearly faster on this card for every start. About five minutes."
+                .into(),
+            facts: vec![("Saved in".into(), larp_gpu::tuning::FILE.into())],
             ..Info::default()
         };
     }

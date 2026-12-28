@@ -121,6 +121,7 @@ mod renderopt;
 mod rt;
 mod rtspread;
 pub mod abtest;
+pub mod tuning;
 pub mod vannum;
 mod sampler;
 pub use sampler::{

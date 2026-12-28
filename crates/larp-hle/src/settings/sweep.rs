@@ -7,11 +7,15 @@
 //! It stands here because the title asks its settings manager once a frame, also while the
 //! game is paused. (Until 0.5.4 the test tried the title's quality settings. None of them was
 //! worth anything here.)
+//!
+//! 0.5.17: the program test (F10 > Vannum) runs the same way, with the heaviest compute
+//! programs of the place in every translation there is (`larp_gpu::tuning`): it compares each
+//! program's own card time, and keeps what clearly wins for the next starts.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 
-use larp_gpu::{abtest, overlay, vannum};
+use larp_gpu::{abtest, overlay, tuning, vannum};
 
 /// How often each sort has its turn.
 const ROUNDS: usize = 3;
@@ -31,10 +35,32 @@ fn turns(made: &[usize]) -> Vec<usize> {
 }
 
 const BUILDING: &str = "One or two minutes. Stand still. F12 or F10 > Vannum stops it.";
+const BUILDING_PROGRAMS: &str = "Two or three minutes. Stand still. F10 > Vannum stops it.";
 /// After this the test begins with what is made (0.5.7: three translations ran for minutes).
 const BUILD_AT_MOST: std::time::Duration = std::time::Duration::from_secs(75);
+/// The program test has more to make: up to eight programs in six sorts.
+const BUILD_PROGRAMS_AT_MOST: std::time::Duration = std::time::Duration::from_secs(150);
+/// The programs get their place as the test begins, and are seen by the next dispatch of each.
+const BUILD_PROGRAMS_AT_LEAST: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Light,
+    Programs,
+}
+
+impl Kind {
+    /// As the log calls it.
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Light => "light test (F12)",
+            Kind::Programs => "program test (F10)",
+        }
+    }
+}
 
 struct Test {
+    kind: Kind,
     /// Empty while the sorts are being made.
     turns: Vec<usize>,
     at: usize,
@@ -45,12 +71,20 @@ struct Test {
     began: std::time::Instant,
 }
 
-static ASKED: AtomicBool = AtomicBool::new(false);
+/// The test asked for: 0 none, 1 the light test, 2 the program test.
+static ASKED: AtomicU8 = AtomicU8::new(0);
+/// When the note that there is no program test goes, by [`clock`]; 0: none shown.
+static NOTE_UNTIL: AtomicU64 = AtomicU64::new(0);
 static TEST: Mutex<Option<Test>> = Mutex::new(None);
 
-/// Asks for the test; again while it runs: ends it.
+/// Asks for the light test; again while a test runs: ends it.
 pub fn start_test() {
-    ASKED.store(true, Relaxed);
+    ASKED.store(1, Relaxed);
+}
+
+/// Asks for the program test; again while a test runs: ends it.
+pub fn start_program_test() {
+    ASKED.store(2, Relaxed);
 }
 
 /// The test is running (or being made).
@@ -77,7 +111,7 @@ pub(super) fn title_asked() {
 /// update has not run for a second, the poll steps the test in its place (the steps only touch
 /// shared state), and says so in the log once.
 pub fn poll() {
-    if !abtest::on() || !(ASKED.load(Relaxed) || running()) {
+    if !abtest::on() || !(ASKED.load(Relaxed) != 0 || running()) {
         return;
     }
     let now = clock();
@@ -93,7 +127,7 @@ pub fn poll() {
     if !ON_THE_POLL.swap(true, Relaxed) {
         tracing::warn!(
             title_asked_ms_ago = (last != 0).then(|| now - last),
-            "light test (F12): the title's settings update is not running, the input poll steps the test"
+            "settings test: the title's settings update is not running, the input poll steps the test"
         );
     }
     step();
@@ -103,39 +137,66 @@ pub fn poll() {
 pub(super) fn step() {
     let mut guard = TEST.lock().unwrap_or_else(|e| e.into_inner());
     let reports = abtest::reports();
-    if ASKED.swap(false, Relaxed) {
+    let asked = ASKED.swap(0, Relaxed);
+    if asked != 0 {
         if guard.is_some() {
             end(&mut guard, "stopped");
             return;
         }
-        vannum::want_light_sorts();
-        tracing::info!("light test (F12): starts");
-        abtest::tries(Some("making".to_owned()));
-        overlay::show_test("Building the programs to test.", BUILDING, 0.0);
+        let kind = if asked == 2 { Kind::Programs } else { Kind::Light };
+        match kind {
+            Kind::Light => vannum::want_light_sorts(),
+            Kind::Programs => {
+                if let Err(why) = tuning::begin() {
+                    tracing::info!(why, "program test (F10): not begun");
+                    overlay::show_test("No program test here.", &why, 1.0);
+                    NOTE_UNTIL.store(clock() + 4000, Relaxed);
+                    return;
+                }
+            }
+        }
+        tracing::info!("{}: starts", kind.name());
+        abtest::tries(kind.name(), Some("making".to_owned()));
+        overlay::show_test("Building the programs to test.", building(kind), 0.0);
         pictures::clear();
-        *guard = Some(Test { turns: Vec::new(), at: 0, from: reports, built: 0.0, began: std::time::Instant::now() });
+        *guard = Some(Test { kind, turns: Vec::new(), at: 0, from: reports, built: 0.0, began: std::time::Instant::now() });
         return;
     }
+    let until = NOTE_UNTIL.load(Relaxed);
+    if until != 0 && clock() > until {
+        NOTE_UNTIL.store(0, Relaxed);
+        if guard.is_none() {
+            overlay::hide_test();
+        }
+    }
     let Some(test) = guard.as_mut() else { return };
+    let kind = test.kind;
     if test.turns.is_empty() {
-        let waited = test.began.elapsed() > BUILD_AT_MOST;
-        let made: Option<Vec<usize>> =
-            (0..vannum::light_sorts().len()).map(|at| vannum::light_sort_made(at, waited)).collect();
+        let waited = test.began.elapsed() > if kind == Kind::Light { BUILD_AT_MOST } else { BUILD_PROGRAMS_AT_MOST };
+        let made: Option<Vec<usize>> = match kind {
+            Kind::Light => (0..vannum::light_sorts().len()).map(|at| vannum::light_sort_made(at, waited)).collect(),
+            Kind::Programs if test.began.elapsed() < BUILD_PROGRAMS_AT_LEAST => None,
+            Kind::Programs => tuning::made(waited),
+        };
         let Some(made) = made else {
-            let done = vannum::light_sorts_progress();
+            let done = if kind == Kind::Light { vannum::light_sorts_progress() } else { tuning::progress() };
             if done != test.built {
                 test.built = done;
-                overlay::show_test("Building the programs to test.", BUILDING, done);
+                overlay::show_test("Building the programs to test.", building(kind), done);
             }
             return;
         };
         test.turns = turns(&made);
         test.from = reports;
-        tracing::info!(?made, waited, turns = test.turns.len(), "light test (F12): made, the turns begin");
-        if waited {
-            tracing::info!(still = ?vannum::light_sorts_still_making(), "light test (F12): not made in time, the usual ones run in their place");
+        if kind == Kind::Programs {
+            tuning::turns_begin();
         }
-        hold(&test.turns, 0);
+        tracing::info!(?made, waited, turns = test.turns.len(), "{}: made, the turns begin", kind.name());
+        if waited {
+            let still = if kind == Kind::Light { vannum::light_sorts_still_making() } else { tuning::still_making() };
+            tracing::info!(?still, "{}: not made in time, the usual ones run in their place", kind.name());
+        }
+        hold(kind, &test.turns, 0);
         return;
     }
     // A turn begins right behind a report, so the next one is all its own.
@@ -147,28 +208,44 @@ pub(super) fn step() {
     if test.at == test.turns.len() {
         end(&mut guard, "done");
     } else {
-        hold(&test.turns, test.at);
+        hold(kind, &test.turns, test.at);
     }
 }
 
+fn building(kind: Kind) -> &'static str {
+    if kind == Kind::Light { BUILDING } else { BUILDING_PROGRAMS }
+}
+
 fn end(guard: &mut Option<Test>, how: &str) {
-    *guard = None;
-    tracing::info!(how, "light test (F12): ended");
-    vannum::hold_light_sort(None);
-    abtest::tries(None);
+    let Some(test) = guard.take() else { return };
+    tracing::info!(how, "{}: ended", test.kind.name());
+    match test.kind {
+        Kind::Light => vannum::hold_light_sort(None),
+        Kind::Programs => tuning::end(how == "done"),
+    }
+    abtest::tries(test.kind.name(), None);
     overlay::hide_test();
 }
 
-fn hold(turns: &[usize], at: usize) {
-    vannum::hold_light_sort(Some(turns[at]));
-    let name = vannum::light_sorts().nth(turns[at]).unwrap_or("?");
-    let label = if turns[at] == 0 { "as it was".to_owned() } else { format!("light={name}") };
+fn hold(kind: Kind, turns: &[usize], at: usize) {
+    let label = match kind {
+        Kind::Light => {
+            vannum::hold_light_sort(Some(turns[at]));
+            let name = vannum::light_sorts().nth(turns[at]).unwrap_or("?");
+            if turns[at] == 0 { "as it was".to_owned() } else { format!("light={name}") }
+        }
+        Kind::Programs => tuning::turn(at, turns[at]),
+    };
     pictures::take(at, &label);
-    abtest::tries(Some(label));
+    abtest::tries(kind.name(), Some(label));
     let left = (turns.len() - at) * 5;
+    let (what, stop) = match kind {
+        Kind::Light => ("Testing the light programs. Stand still, hands off.", "F12 or F10 > Vannum"),
+        Kind::Programs => ("Testing the heaviest programs. Stand still, hands off.", "F10 > Vannum"),
+    };
     overlay::show_test(
-        "Testing the light programs. Stand still, hands off.",
-        &format!("About {}:{:02} left. F12 or F10 > Vannum stops it.", left / 60, left % 60),
+        what,
+        &format!("About {}:{:02} left. {stop} stops it.", left / 60, left % 60),
         at as f32 / turns.len() as f32,
     );
 }
@@ -206,7 +283,7 @@ mod pictures {
                 std::fs::write(folder.join(&name), png).map_err(|e| e.to_string())
             })();
             if let Err(e) = saved {
-                tracing::warn!(error = %e, name, "light test (F12): no picture of this turn");
+                tracing::warn!(error = %e, name, "settings test: no picture of this turn");
             }
         });
     }

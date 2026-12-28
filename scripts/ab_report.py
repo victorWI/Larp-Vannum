@@ -8,6 +8,8 @@ Two tests share the reports of the card's times (one about every five seconds):
   with the ones around it, after taking out what the number of draws explains.
 - the settings test, F12: one of the title's settings at its lowest, between two reports as
   it was. Each is compared with those two.
+- the program test, F10 > Vannum: the heaviest compute programs, each sort of translation
+  between two reports as it was, compared by each program's own card time.
 """
 import re
 import statistics
@@ -31,7 +33,14 @@ NAMES = {
 NUM = re.compile(r"\b(p95_ms|p99_ms|jitter_ms|zigzag|hitches|max_ms)=([\d.]+)")
 # How even the frames were, from 0.5.11 on (none before).
 SPACING = ("jitter_ms", "zigzag", "p99_ms", "hitches")
-TRIED = re.compile(r'(?:settings|light) test \(F12\): the frames.*?setting="([^"]+)"')
+TRIED = re.compile(r'(?:settings|light|program) test \(F1[02]\): the frames.*?setting="([^"]+)"')
+PROGRAM_TURN = re.compile(r'program test \(F10\): this report\'s programs.*?turn=(\d+) setting="([^"]+)" programs="([^"]*)"')
+PROGRAM_START = re.compile(r'program test \(F10\): starts.*?programs="([^"]*)"')
+PROGRAM_RESULT = re.compile(r'program test \(F10\): result (.*)')
+PROGRAM_SAVED = re.compile(r'program test \(F10\): (picks saved.*|no sort was clearly faster.*|stopped before its end.*)')
+# The same rule as the game's (`larp_gpu::tuning`): faster every round, in two rounds or more,
+# by 0.03 ms, 5 percent and twice the drift of "as it was".
+MIN_ROUNDS, MIN_GAIN_MS, MIN_SHARE, NOISE_TIMES = 2, 0.03, 0.05, 2.0
 CARD = re.compile(r"the card's time by what ran .*?graphics queue ([\d.]+) ms")
 ENTRY = re.compile(r"([^;]+?) (\d+\.\d{3}) \((\d+\.\d), (\d+\.\d{3})\)(?:; |$)")
 GROUPS = {
@@ -155,6 +164,61 @@ def settings(rows):
         print(f"  {change:+6.2f} ± {noise:.2f} of {before:.1f}  {name}   {saves}")
 
 
+def programs(path):
+    """Each program's own card time in each sort against the reports as it was around it."""
+    tests, turns, names, notes = [], {}, {}, []
+    for line in open(path, encoding="utf-8", errors="replace"):
+        line = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        if m := PROGRAM_START.search(line):
+            turns = {}
+            tests.append(turns)
+            for entry in m[1].split("; "):
+                hash_, _, rest = entry.partition(" ")
+                names[hash_] = rest.split(" ", 1)[1].strip("()") if " " in rest else hash_
+        elif m := PROGRAM_TURN.search(line):
+            times = {h: float(ms) for h, _, ms in (e.partition("=") for e in m[3].split())}
+            turns[int(m[1])] = (m[2], times)
+        elif m := PROGRAM_RESULT.search(line):
+            notes.append(m[1])
+        elif m := PROGRAM_SAVED.search(line):
+            notes.append(m[1])
+    if not tests:
+        print("Program test: not run (F10 > Vannum > Program test in a measuring run, standing still)")
+        return
+    for n, turns in enumerate(tests, 1):
+        if not turns:
+            continue
+        last = max(turns)
+        hashes = sorted({h for _, times in turns.values() for h in times})
+        print(f"Program test {n}, each program's own card time (ms a frame, below 0 is faster):")
+        for h in hashes:
+            found = {}
+            for i in range(1, last):
+                here, before, after = turns.get(i), turns.get(i - 1), turns.get(i + 1)
+                if not (here and before and after) or here[0] == "as it was":
+                    continue
+                if before[0] != "as it was" or after[0] != "as it was":
+                    continue
+                v, b1, b2 = here[1].get(h, 0), before[1].get(h, 0), after[1].get(h, 0)
+                if v <= 0 or b1 <= 0 or b2 <= 0:
+                    continue
+                found.setdefault(here[0], []).append((v - (b1 + b2) / 2, (b1 + b2) / 2, abs(b1 - b2)))
+            if not found:
+                continue
+            print(f"  {h} {names.get(h, '')[:70]}")
+            for sort, rows in sorted(found.items(), key=lambda kv: statistics.fmean(d for d, _, _ in kv[1])):
+                change = statistics.fmean(d for d, _, _ in rows)
+                base = statistics.fmean(b for _, b, _ in rows)
+                drift = statistics.fmean(n for _, _, n in rows)
+                clear = (len(rows) >= MIN_ROUNDS and all(d < 0 for d, _, _ in rows)
+                         and -change >= max(MIN_GAIN_MS, MIN_SHARE * base, NOISE_TIMES * drift))
+                mark = "   clearly faster" if clear else ""
+                print(f"    {change:+6.3f} of {base:.3f}, drift {drift:.3f}  {sort}  [{len(rows)}]{mark}")
+    for note in notes:
+        print(f"  game: {note}")
+    print()
+
+
 def rounds(paths):
     """0.5.14: one log per start of a test run (rounds A, B, C). The world's reports of each,
     side by side: what can only be chosen at a start is compared here."""
@@ -184,6 +248,7 @@ def main():
         rows, names = read(path)
         ab(rows, names)
         settings(rows)
+        programs(path)
 
 
 main()
