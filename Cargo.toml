@@ -53,10 +53,6 @@ mimalloc = { version = "0.1.52", default-features = false }
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"
-# Larp-Vannum: set beside `-C profile-generate` by `build-release.ps1 -ProfileGenerate`
-# (scripts/PGO.md). A cfg, not a feature: a feature changes the crate's symbol names, and the
-# counts would fit no function of the release.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(vannum_pgo)'] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
