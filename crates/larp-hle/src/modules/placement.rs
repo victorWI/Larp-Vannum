@@ -284,6 +284,12 @@ fn mode() -> Mode {
 /// bound to, and has the layer's frame threads bound as they start. Called
 /// once, before any title code runs.
 pub fn start() {
+    if larp_gpu::abtest::on() {
+        larp_gpu::abtest::on_primary_cores(set_primary_cores);
+        if bound_to().is_none() {
+            larp_gpu::on_frame_thread(frame_thread);
+        }
+    }
     if let Some(mask) = bound_to() {
         larp_gpu::set_frame_threads(mask.count_ones() as usize);
         larp_gpu::on_frame_thread(frame_thread);
@@ -457,8 +463,61 @@ enum Side {
 /// the host refused.
 static BOUND_THREADS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
+/// Larp-Vannum: in a measuring run, the threads that run the title's frame (the title's own
+/// and the layer's frame threads), by id, so the A/B test (`larp_gpu::abtest`) can keep them on
+/// one hardware thread of each core by turns ([`set_primary_cores`]), as `LARP_CORES=primary`
+/// does for a whole run.
+static FRAME_SIDE: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn remember(thread: *mut c_void) {
+    if !larp_gpu::abtest::on() {
+        return;
+    }
+    // SAFETY: a thread handle of ours or the current thread's pseudo-handle.
+    let id = unsafe { windows_sys::Win32::System::Threading::GetThreadId(thread) };
+    if id != 0 {
+        FRAME_SIDE.lock().unwrap_or_else(|e| e.into_inner()).push(id);
+    }
+}
+
+fn process_mask() -> usize {
+    let process = host!("kernel32.dll", "GetCurrentProcess": extern "system" fn() -> *mut c_void)();
+    let get = host!("kernel32.dll", "GetProcessAffinityMask": extern "system" fn(*mut c_void, *mut usize, *mut usize) -> i32);
+    let (mut allowed, mut system) = (0usize, 0usize);
+    if get(process, &mut allowed, &mut system) == 0 { 0 } else { allowed }
+}
+
+/// The frame's threads on one hardware thread of each core (`on`), or back where they were.
+fn set_primary_cores(on: bool) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenThread, THREAD_QUERY_INFORMATION, THREAD_SET_INFORMATION};
+    let Some(primary) = placement().primary else { return };
+    let mask = if on { primary } else { bound_to().unwrap_or_else(process_mask) };
+    if mask == 0 {
+        return;
+    }
+    let set = host!("kernel32.dll", "SetThreadAffinityMask": extern "system" fn(*mut c_void, usize) -> usize);
+    let mut ids = FRAME_SIDE.lock().unwrap_or_else(|e| e.into_inner());
+    let before = ids.len();
+    // A thread that has ended cannot be opened and leaves the list.
+    ids.retain(|&id| {
+        // SAFETY: a handle opened and closed here.
+        unsafe {
+            let handle = OpenThread(THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION, 0, id);
+            if handle.is_null() {
+                return false;
+            }
+            let placed = set(handle, mask) != 0;
+            CloseHandle(handle);
+            placed
+        }
+    });
+    tracing::debug!(on, threads = ids.len(), ended = before - ids.len(), "thread placement (A/B test): primary cores");
+}
+
 /// Binds `thread` to [`bound_to`]'s processors, if any.
 fn bind(thread: *mut c_void, side: Side) {
+    remember(thread);
     let Some(mask) = bound_to() else { return };
     let set = host!("kernel32.dll", "SetThreadAffinityMask": extern "system" fn(*mut c_void, usize) -> usize);
     if set(thread, mask) == 0 {
@@ -759,9 +818,13 @@ pub extern "system" fn CreateThread(
             // SAFETY: Windows did not create a thread to take ownership.
             drop(unsafe { Box::from_raw(wrapped) });
         }
+    } else if !bind_before_start && !track {
+        remember(thread);
     } else if bind_before_start || track {
         if bind_before_start {
             bind(thread, Side::Title);
+        } else {
+            remember(thread);
         }
         if track {
             track_title_thread(thread);

@@ -108,6 +108,11 @@ pub(super) struct Write<'a> {
 /// None leaves the ordinary queued upload responsible for the bytes.
 pub(super) fn begin(shadow: &Arc<Shadow>, why: crate::bufobj::Sent) -> Option<Write<'_>> {
     let direct = shadow.object_direct.as_deref()?;
+    // Larp-Vannum: switched by turns in a measuring run; off, the write is queued as when the
+    // reservation below is refused.
+    if !crate::abtest::object_direct_now() {
+        return None;
+    }
     let object = shadow.uploaded.as_deref()?;
     let _sends = OWNED_SENDS.lock().unwrap_or_else(|e| e.into_inner());
     let (finished, cut) = (crate::host::finished(), crate::heapfeed::direct_cut());

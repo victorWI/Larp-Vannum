@@ -36,10 +36,9 @@ const FILE: &str = "vannum.ini";
 /// The starts of the game so far in a test run (the launcher removes it when the run is turned on).
 pub(crate) const ROUND_FILE: &str = "measure-round.txt";
 /// The rounds of a test run, one per start, in turn.
-const ROUNDS: [(char, &[(&str, &str)]); 3] = [
-    ('A', &[]),
-    ('B', &[("LARP_SUBMIT_AHEAD", "1")]),
-    ('C', &[("LARP_SUBMIT_AHEAD", "1"), ("LARP_CORES", "primary")]),
+const ROUNDS: [(char, &[(&str, &str)]); 2] = [
+    ('A', &[("LARP_OBJECT_DIRECT", "1")]),
+    ('B', &[("LARP_OBJECT_DIRECT", "1"), ("LARP_SUBMIT_AHEAD", "1")]),
 ];
 /// While this file is beside the executable, the run is a measuring run:
 /// the card's time is summed by what ran and said in the log every few
@@ -133,11 +132,12 @@ impl Preset {
     /// A measuring run: the card's time by program (`crate::cardzones` in
     /// `larp-gpu`), under the names of `shader-names.tsv`.
     fn measure(&mut self, dir: &Path) {
-        // 0.5.14: three starts of the game in a test run, each with its own log
-        // (`vannum-measure-A.log` and so on), for what can only be chosen at a start: A as it
-        // is, B the title's submissions handed to a thread of ours (`LARP_SUBMIT_AHEAD`), C that
-        // and the title's threads on one hardware thread of each core (`LARP_CORES=primary`).
-        // The launcher starts the count again when the test run is turned on.
+        // 0.5.15: two starts of the game in a test run, each with its own log
+        // (`vannum-measure-A.log`, `-B.log`), for the one thing that can only be chosen at a
+        // start: B hands the title's submissions to a thread of ours (`LARP_SUBMIT_AHEAD`). The
+        // rest is switched while the player drives (`larp_gpu::abtest`); the buffer objects'
+        // copies are made writable in place for that (`LARP_OBJECT_DIRECT`). The launcher starts
+        // the count again when the test run is turned on.
         let file = dir.join(ROUND_FILE);
         let count: u32 = std::fs::read_to_string(&file).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
         let _ = std::fs::write(&file, (count + 1).to_string());
@@ -273,14 +273,12 @@ mod tests {
         again.logs(&dir, true);
         assert!(!log.exists());
         assert_eq!(std::fs::read_to_string(dir.join("logs/vannum-measure-A-previous.log")).unwrap(), "first");
-        // The next starts are rounds B and C, then A again.
+        assert_eq!(get(&p, "LARP_OBJECT_DIRECT").as_deref(), Some("1"));
+        // The next start is round B, then A again.
         let mut b = Preset::default();
         b.measure(&dir);
         assert_eq!(b.round, Some('B'));
         assert_eq!(get(&b, "LARP_SUBMIT_AHEAD").as_deref(), Some("1"));
-        let mut c = Preset::default();
-        c.measure(&dir);
-        assert_eq!((c.round, get(&c, "LARP_CORES").as_deref()), (Some('C'), Some("primary")));
         let mut a = Preset::default();
         a.measure(&dir);
         assert_eq!(a.round, Some('A'));

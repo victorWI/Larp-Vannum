@@ -1,5 +1,8 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.15 beta**: the test needs two starts instead of three, and no light test.
+  - **Switched while you drive**, every few seconds: 384 lists in flight or 256, the game's recording threads raised or not, the game's threads on one hardware thread per core or spread, and buffer objects written straight to the card or queued (tried in 0.5.7 together with another change; now alone).
+  - **Two rounds**: A as it is, B with the game's submissions handed to a thread of ours. Load the same save in both.
 - **New in 0.5.14 beta**: built for speed and a test in three rounds.
   - **Fully optimised build**: until now every Vannum release had the quick test build (thin LTO). 0.5.14 is built the way VODKA builds its releases, which mostly helps the processor side, where your frames are limited.
   - **Test run in three rounds**: each start of the game in a test run is a round with its own log. A is as it is. B hands the game's submissions to a thread of ours, so the game's render thread does not wait while its lists are translated (VODKA's `LARP_SUBMIT_AHEAD`). C is B plus the game's threads kept on one hardware thread per core (`LARP_CORES=primary`).

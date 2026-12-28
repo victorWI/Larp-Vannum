@@ -25,6 +25,8 @@ NAMES = {
     "frame_pacing": "smooth frame pacing",
     "more_lists": "384 lists in flight (against 256)",
     "record_priority": "recording threads at highest priority",
+    "primary_cores": "the frame's threads on one hardware thread per core",
+    "object_direct": "buffer objects written straight to the card",
 }
 NUM = re.compile(r"\b(p95_ms|p99_ms|jitter_ms|zigzag|hitches|max_ms)=([\d.]+)")
 # How even the frames were, from 0.5.11 on (none before).
@@ -79,7 +81,7 @@ def worth(rows, key, which):
     """The change by the choice `which`: every report against its neighbours in the other state."""
     per_draw = slope([r for r in rows if r], key)
     diffs = []
-    step = 1 if which == 0 else 2
+    step = 2 ** which
     for i, row in enumerate(rows):
         if not row or not row["state"][which]:
             continue

@@ -37,10 +37,10 @@ export function renderBackupFolder(): string {
 }
 
 const STEPS: [string, string][] = [
-  ['Back up and get ready', 'Press “Back up saves now” on Play. Pick one drive of about five minutes through busy streets that you can repeat exactly, for example a loop of blocks downtown.'],
-  ['Turn on the test run', 'Use the switch here. The game will start three times, each a little differently: round A, B and C.'],
-  ['Round A: start the game and drive the loop', 'Start from this launcher, load your save, wait 30 seconds after the world appears, then drive your loop once. Open the map and the phone once each, then close the game.'],
-  ['Rounds B and C: the same again', 'Start the game again and do the same drive, map and phone: that is round B. Then once more for round C. Tell me if anything looks wrong in B or C (glitches, vanishing cars, crashes).'],
+  ['Back up and get ready', 'Press “Back up saves now” on Play. Save the game downtown: both rounds start from that save, so you begin in the same place.'],
+  ['Turn on the test run', 'Use the switch here. The game starts twice, round A and round B. Everything else is switched by itself every few seconds while you drive.'],
+  ['Round A: start the game and drive the loop', 'Start from this launcher, load that save, wait 30 seconds after the world appears, then drive around busy streets for about 8 minutes. Open the map and the phone once each, then close the game.'],
+  ['Round B: the same again', 'Start the game again, load the same save and do the same drive, map and phone. Tell me if anything looked wrong in either round (glitches, vanishing cars, crashes).'],
   ['Collect the logs', 'Close the game, then press the button below. It makes vannum-logs.zip on your desktop, without your Windows user name. Send it in the chat.'],
 ]
 
@@ -53,8 +53,8 @@ export function renderTestPanel(): string {
         <span class="switch-track"><span class="switch-thumb"></span></span><span>${on ? 'Measuring on' : 'Measuring off'}</span>
       </button>
     </div>
-    <p class="vcard-text">Three starts of the game, each a little differently, with frame times, the card's time per program, where the game's threads wait, how busy each kind of thread keeps the processor, video memory, late textures and your PC's facts. It costs a few percent fps while on.</p>
-    ${on ? `<p class="vcard-text"><b>Next start: round ${'ABC'[state.measureStarts % 3]}</b> of 3${state.measureStarts >= 3 ? ' (all three done; collect the logs)' : ''}.</p>` : ''}
+    <p class="vcard-text">Two starts of the game, with four choices switched by turns while you drive, and frame times, the card's time per program, where the game's threads wait, how busy each kind of thread keeps the processor, video memory, late textures and your PC's facts. It costs a few percent fps while on.</p>
+    ${on ? `<p class="vcard-text"><b>Next start: round ${'AB'[state.measureStarts % 2]}</b> of 2${state.measureStarts >= 2 ? ' (both done; collect the logs)' : ''}.</p>` : ''}
     <ol class="steps">${STEPS.map(([head, text], i) => `<li class="step"><span class="step-n">${i + 1}</span><div><strong>${esc(head)}</strong><p>${esc(text)}</p></div></li>`).join('')}</ol>
     <div class="vcard-actions">
       <button type="button" class="btn primary" data-vannum="collect-logs"${state.logsBusy ? ' disabled' : ''}>${state.logsBusy ? 'Collecting…' : 'Collect logs'}</button>

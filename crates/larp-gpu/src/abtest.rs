@@ -3,7 +3,15 @@
 //! card's times, about five seconds. One drive then says what each is worth on this card, in
 //! the same places and the same light, where two drives never are the same.
 //!
-//! 0.5.14 switches two other things, in four turns: the most host lists in flight before the
+//! 0.5.15 switches four things while the player drives, so no restart is needed: factor `k`
+//! flips every `2^k` reports ([`FACTORS`]): the list limit and the raised recording as in
+//! 0.5.14, the title's and the frame's threads on one hardware thread of each core
+//! (`larp_hle::modules::placement`, as `LARP_CORES=primary`), and the title's buffer objects
+//! written straight into their copies in card memory (`LARP_OBJECT_DIRECT`, on for the whole
+//! test run; off, every write goes the queued way, as before). 0.5.7 switched the last one
+//! with the finer direct writes and a player saw cars vanish; here it is alone.
+//!
+//! 0.5.14 switched two other things, in four turns: the most host lists in flight before the
 //! title's submissions wait (256, VODKA's, against 384: most long frames of 0.5.13 waited
 //! there) and the title's recording threads raised to the highest priority while they record
 //! (`LARP_RECORD_PRIORITY`, `larp_hle::modules::placement`). Frame pacing stays as the player
@@ -41,6 +49,23 @@ static LIST_LIMIT: AtomicUsize = AtomicUsize::new(crate::host::LATE_MOST);
 static RECORD_HIGH: AtomicBool = AtomicBool::new(false);
 /// The more lists tried against [`crate::host::LATE_MOST`].
 const MORE_LISTS: usize = 384;
+/// The frame's threads on primary cores now; told to placement through [`on_primary_cores`].
+static PRIMARY: AtomicBool = AtomicBool::new(false);
+static PRIMARY_CALL: OnceLock<fn(bool)> = OnceLock::new();
+/// Buffer objects written in place now (`crate::shadow`'s `objdirect`).
+static OBJECT_DIRECT: AtomicBool = AtomicBool::new(false);
+/// The switched factors, in the order of the log line; factor `k` flips every `2^k` reports.
+const FACTORS: usize = 4;
+
+/// Placement's way to move the frame's threads (`larp_hle::modules::placement`).
+pub fn on_primary_cores(set: fn(bool)) {
+    let _ = PRIMARY_CALL.set(set);
+}
+
+/// Whether a buffer object may be written in place now: always, but by turns in a measuring run.
+pub(crate) fn object_direct_now() -> bool {
+    !on() || OBJECT_DIRECT.load(Relaxed)
+}
 
 /// The most host lists in flight before the title's submissions wait.
 pub(crate) fn list_limit() -> usize {
@@ -266,6 +291,8 @@ pub(crate) fn report() {
         None => tracing::info!(
             more_lists = list_limit() > crate::host::LATE_MOST,
             record_priority = RECORD_HIGH.load(Relaxed),
+            primary_cores = PRIMARY.load(Relaxed),
+            object_direct = OBJECT_DIRECT.load(Relaxed) && crate::bufobj::direct_wanted(),
             frame_pacing = pacing,
             more_translators = more,
             frames = s.frames,
@@ -283,12 +310,19 @@ pub(crate) fn report() {
         ),
     }
     phase_line(s.frames);
-    // The next report's, in four turns (more lists every turn, the raised recording every
-    // second turn), and as VODKA has them while the light test runs.
+    // The next report's: factor k on in turns where bit k of the turn's number is set, and all
+    // as VODKA has them while the light test runs.
     let next = turn + 1;
-    let (lists, high) = if testing { (false, false) } else { (next % 2 == 1, (next / 2) % 2 == 1) };
-    LIST_LIMIT.store(if lists { MORE_LISTS } else { crate::host::LATE_MOST }, Relaxed);
-    RECORD_HIGH.store(high, Relaxed);
+    let bit = |k: usize| !testing && (next >> k) & 1 == 1;
+    debug_assert!(FACTORS == 4);
+    LIST_LIMIT.store(if bit(0) { MORE_LISTS } else { crate::host::LATE_MOST }, Relaxed);
+    RECORD_HIGH.store(bit(1), Relaxed);
+    if PRIMARY.swap(bit(2), Relaxed) != bit(2)
+        && let Some(set) = PRIMARY_CALL.get()
+    {
+        set(bit(2));
+    }
+    OBJECT_DIRECT.store(bit(3), Relaxed);
     if pacing != player {
         crate::frame::set_frame_pacing(player);
     }
