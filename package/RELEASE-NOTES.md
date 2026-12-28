@@ -1,5 +1,11 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.17 beta**: three bigger changes to try, and tests that leave out slow stretches.
+  - **Frame overlap** (F10 › Vannum, off for now): the game may start a frame while the card still shows the last two instead of one, so the processor and the card wait for each other less. Round D of the test tries it.
+  - **Program test** (F10 › Vannum › Program test, in a test run): tries other ways of compiling the card's heaviest programs and keeps one only if the whole frame is clearly faster. The picture stays the same. Picks are saved for your card and can be turned off with "Tested programs".
+  - **Build from your play**: a later release can be optimised for how the game actually runs on your PC, from a special build you play once (we'll do this after the test).
+  - **Cleaner results**: the report leaves out stretches where programs were still being built, the first 30 seconds after the game is ready, and 30 seconds after any change in the game's menu or F10.
+  - **Test run in four rounds**: A as you have it, B submissions handed to a thread of ours, C async compute, D frame overlap. Then the program test at the end of D.
 - **New in 0.5.16 beta**: a calmer test run. Playing is the same as in 0.5.14 and 0.5.15.
   - **Nothing switches while you play any more.** In 0.5.15's test the turns with the game's recording threads raised and its threads on primary cores froze the game for two seconds and made it stutter.
   - **Three rounds, one per start**: A as you have it, B the game's submissions handed to a thread of ours, C the game's compute work on a queue of its own (async compute, which the launcher had off).

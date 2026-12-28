@@ -136,7 +136,7 @@ impl Preset {
     /// A measuring run: the card's time by program (`crate::cardzones` in
     /// `larp-gpu`), under the names of `shader-names.tsv`.
     fn measure(&mut self, dir: &Path) {
-        // 0.5.16: three starts of the game in a test run, each with its own log
+        // 0.5.17: four starts of the game in a test run, each with its own log
         // (`vannum-measure-A.log` and so on), for what can only be chosen at a start: A as the
         // player has it, B the title's submissions handed to a thread of ours
         // (`LARP_SUBMIT_AHEAD`), C the title's compute work on a compute queue of its own
