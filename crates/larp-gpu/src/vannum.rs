@@ -318,6 +318,16 @@ pub fn hold_light_sort(at: Option<usize>) {
     crate::pipeline::sorts::hold(at);
 }
 
+/// The light test is over: what it wanted and is not made yet is not made.
+pub fn light_test_over() {
+    crate::pipeline::sorts::unwant_light();
+}
+
+/// How many builds of any program are being made now (light pick, light or program test).
+pub fn builds_in_flight() -> usize {
+    crate::pipeline::sorts::in_flight()
+}
+
 /// Every pick forgotten, the program test's too: the next start goes by `vannum.ini` alone.
 pub fn forget() -> std::io::Result<()> {
     crate::tuning::forget()?;

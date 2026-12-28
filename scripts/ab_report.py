@@ -38,7 +38,8 @@ PROGRAM_TURN = re.compile(r'program test \(F10\): this report\'s programs.*?turn
 PROGRAM_START = re.compile(r'program test \(F10\): starts.*?programs="([^"]*)"')
 PROGRAM_RESULT = re.compile(r'program test \(F10\): result (.*)')
 PROGRAM_SAVED = re.compile(r'program test \(F10\): (picks saved.*|no sort was clearly faster.*|stopped before its end.*'
-                           r'|the picks together.*|not begun.*)')
+                           r'|the picks together.*|not begun.*|the graphics queue took longer.*|the builds took too long.*'
+                           r'|no other build.*|not run since the test began.*)')
 # The same rule as the game's (`larp_gpu::tuning`): faster every round, in two rounds or more,
 # by 0.03 ms, 5 percent and twice the drift of "as it was".
 MIN_ROUNDS, MIN_GAIN_MS, MIN_SHARE, NOISE_TIMES = 2, 0.03, 0.05, 2.0

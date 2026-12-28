@@ -900,7 +900,7 @@ pub(crate) fn report() {
     // Per queue, by the waits put on it: how its submissions stood.
     let mut stood: Vec<String> = Vec::new();
     // The compute programs' ms a frame, for the program test (`crate::tuning`).
-    let mut programs: Vec<(String, f64)> = Vec::new();
+    let mut programs: Vec<(usize, String, f64)> = Vec::new();
     for queue in 0..2 {
         let hz = crate::host::host().and_then(|h| h.queue_clock(queue)).map(|(_, hz)| hz).filter(|&hz| hz != 0);
         let gaps = between(queue, hz.map_or(0, |hz| hz * SENT_LATE_MS / 1000));
@@ -922,7 +922,7 @@ pub(crate) fn report() {
                 let last = programs.rsplit(" + ").next().unwrap_or(programs);
                 *last_stage.entry(last.to_owned()).or_default() += ms(s.ticks) / frames;
             } else if crate::tuning::compute_hash(name).is_some() {
-                programs.push((name.clone(), ms(s.ticks) / frames));
+                programs.push((queue, name.clone(), ms(s.ticks) / frames));
             }
         }
         all.extend(
@@ -977,7 +977,7 @@ pub(crate) fn report() {
     last_stage.sort_by(|a, b| b.1.total_cmp(&a.1));
     let draws: Vec<String> = last_stage.iter().take(HEAVIEST_DRAWS).map(|(name, ms)| format!("{name} {ms:.3}")).collect();
     // Before the a/b test's report, which ends the turn of a test.
-    crate::tuning::report(programs.iter().map(|(name, ms)| (name.as_str(), *ms)));
+    crate::tuning::report(programs.iter().map(|(queue, name, ms)| (*queue, name.as_str(), *ms)), queues[0].0);
     crate::abtest::report();
     crate::rtspread::report(frames);
     tracing::info!(

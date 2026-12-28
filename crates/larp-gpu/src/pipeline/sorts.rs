@@ -140,6 +140,11 @@ fn first_cells() -> HashMap<String, &'static Cell> {
 
 /// Gives the program a place, the one it has if it has one. `None`: the places are full.
 fn assign(cells: &mut HashMap<String, &'static Cell>, hash: &str) -> Option<usize> {
+    assign_in(cells, hash, &TUNED_HASH)
+}
+
+/// [`assign`] with the tuned places' programs in `tuned` (a test's own table).
+fn assign_in(cells: &mut HashMap<String, &'static Cell>, hash: &str, tuned: &[OnceLock<String>]) -> Option<usize> {
     let cell = *cells.entry(hash.to_owned()).or_insert_with(|| Box::leak(Box::new(Cell(AtomicU8::new(0)))));
     if let Some(place) = cell.place() {
         return Some(usize::from(place));
@@ -147,8 +152,8 @@ fn assign(cells: &mut HashMap<String, &'static Cell>, hash: &str) -> Option<usiz
     let place = match PROGRAMS.iter().position(|p| *p == hash) {
         Some(fixed) => fixed,
         None => {
-            let free = TUNED_HASH.iter().position(|h| h.get().is_none())?;
-            let _ = TUNED_HASH[free].set(hash.to_owned());
+            let free = tuned.iter().position(|h| h.get().is_none())?;
+            let _ = tuned[free].set(hash.to_owned());
             PROGRAMS.len() + free
         }
     };
@@ -267,7 +272,34 @@ pub(crate) fn want_all() {
 
 /// Has every sort made for the program at `place`, for the program test.
 pub(crate) fn want_every(place: usize) {
-    want(place, (1 << SORTS.len()) - 1);
+    want(place, program_sort_bits());
+}
+
+/// The bits of [`PROGRAM_SORTS`] but the first, the usual one (never made).
+fn program_sort_bits() -> usize {
+    PROGRAM_SORTS.iter().filter_map(|name| sort_of(name)).filter(|&at| at != 0).fold(0, |bits, at| bits | 1 << at)
+}
+
+/// A test is over: what it wanted for `place` and is not made yet is not made after all.
+/// What is being made goes on to its end; a pick wants its own sort again at its next
+/// dispatch ([`picked`]).
+pub(crate) fn unwant(place: usize) {
+    WANTED[place].store(0, Relaxed);
+}
+
+/// The light test is over: as [`unwant`] for each of [`PROGRAMS`].
+pub(crate) fn unwant_light() {
+    (0..PROGRAMS.len()).for_each(unwant);
+}
+
+/// Whether the title has run the program at `place` since it got its place.
+pub(crate) fn used(place: usize) -> bool {
+    USED[place].get().is_some()
+}
+
+/// How many builds are being made now, of any program: the processor is busy with them.
+pub(crate) fn in_flight() -> usize {
+    (0..PLACES).map(|p| (0..SORTS.len()).filter(|&at| TAKEN[p][at].load(Relaxed) && MADE[p][at].0.get().is_none()).count()).sum()
 }
 
 fn want(place: usize, bits: usize) {
@@ -405,25 +437,28 @@ fn make_next() {
         return;
     };
     let shader = USED[place].get().expect("looked at above");
-    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(shader, at))).unwrap_or_else(|_| {
-        tracing::warn!(hash = %shader.hash, sort = SORTS[at].0, "light programs: the translator stopped");
+    let what = if place < PROGRAMS.len() { "light programs" } else { "program test" };
+    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(shader, at, what))).unwrap_or_else(|_| {
+        tracing::warn!(hash = %shader.hash, sort = SORTS[at].0, "{what}: the translator stopped");
         None
     });
     let _ = MADE[place][at].0.set(made.map(Box::new));
 }
 
-/// `shader` by sort `at`, as a host pipeline with a layout of its own.
-fn make(shader: &Shader, at: usize) -> Option<HostPipeline> {
+/// `shader` by sort `at`, as a host pipeline with a layout of its own; `what` it is for, as
+/// the log says it.
+fn make(shader: &Shader, at: usize, what: &str) -> Option<HostPipeline> {
     let (name, recipe) = SORTS[at];
     let started = std::time::Instant::now();
     let refused = |why: &str| {
-        tracing::warn!(hash = %shader.hash, sort = name, why, "light programs: not made, the usual one runs");
+        tracing::warn!(hash = %shader.hash, sort = name, why, "{what}: not made, the usual one runs");
         None
     };
     crate::descriptor::host::probe_view_limit();
     let usual = shader.translated()?;
     if usual.replaced {
-        return refuse_replaced(shader);
+        tracing::info!(hash = %shader.hash, "{what}: has a replacement, left alone");
+        return None;
     }
     // With the screen effects the player left out, as the usual build is
     // (`crate::shader_cache`): some of them change compute programs.
@@ -436,7 +471,7 @@ fn make(shader: &Shader, at: usize) -> Option<HostPipeline> {
     // The same code as the usual build (a sort of the profile the program has anyway): none
     // of its own, so no test tries it and no pick runs it in the usual one's place.
     if shader.dxil_bytes(false, false).is_some_and(|usual| *usual == *host.dxil) {
-        tracing::info!(hash = %shader.hash, sort = name, "light programs: the same code as the usual one, that one runs");
+        tracing::info!(hash = %shader.hash, sort = name, "{what}: the same code as the usual one, that one runs");
         return None;
     }
     let programs = larp_shader::Container::parse(&shader.container)
@@ -457,14 +492,9 @@ fn make(shader: &Shader, at: usize) -> Option<HostPipeline> {
         usual_bytes = before,
         group_meetings = ?groups,
         ms = started.elapsed().as_millis() as u64,
-        "light programs: made"
+        "{what}: made"
     );
     Some(made)
-}
-
-fn refuse_replaced(shader: &Shader) -> Option<HostPipeline> {
-    tracing::info!(hash = %shader.hash, "light programs: has a replacement, left alone");
-    None
 }
 
 #[cfg(test)]
@@ -492,18 +522,28 @@ mod light_program_tests {
 
     #[test]
     fn a_program_keeps_its_place_and_the_places_run_out() {
+        // A table of its own: the run's places stay as they are.
+        let tuned: [OnceLock<String>; TUNED] = [const { OnceLock::new() }; TUNED];
         let mut cells = HashMap::new();
-        assert_eq!(assign(&mut cells, PROGRAMS[6]), Some(6));
-        let first = assign(&mut cells, "00000000000000a1").unwrap();
-        assert!(first >= PROGRAMS.len());
-        assert_eq!(assign(&mut cells, "00000000000000a1"), Some(first));
+        assert_eq!(assign_in(&mut cells, PROGRAMS[6], &tuned), Some(6));
+        let first = assign_in(&mut cells, "00000000000000a1", &tuned).unwrap();
+        assert_eq!(first, PROGRAMS.len());
+        assert_eq!(assign_in(&mut cells, "00000000000000a1", &tuned), Some(first));
         assert_eq!(cells["00000000000000a1"].place(), Some(first as u8));
-        assert_eq!(hash_of(first), Some("00000000000000a1"));
+        assert_eq!(tuned[0].get().map(String::as_str), Some("00000000000000a1"));
         let mut n = 0;
-        while assign(&mut cells, &format!("{n:016x}")).is_some() {
+        while assign_in(&mut cells, &format!("{n:016x}"), &tuned).is_some() {
             n += 1;
         }
-        assert!(n < TUNED);
+        assert_eq!(n, TUNED - 1);
         assert_eq!(cells[&format!("{n:016x}")].place(), None);
+    }
+
+    #[test]
+    fn the_program_test_wants_its_own_sorts_only() {
+        let bits = program_sort_bits();
+        assert_eq!(bits & 1, 0, "the usual one is never made");
+        assert_eq!(bits & (1 << sort_of("light").unwrap()), 0);
+        assert_eq!(bits.count_ones() as usize, PROGRAM_SORTS.len() - 1);
     }
 }

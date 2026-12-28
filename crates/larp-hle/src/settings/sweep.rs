@@ -39,8 +39,10 @@ const BUILDING_PROGRAMS: &str = "Two or three minutes. Stand still. F10 > Vannum
 const MEASURING: &str = "Close the menu and stand still: about ten seconds.";
 /// After this the test begins with what is made (0.5.7: three translations ran for minutes).
 const BUILD_AT_MOST: std::time::Duration = std::time::Duration::from_secs(75);
-/// The program test has more to make: up to eight programs in four sorts.
-const BUILD_PROGRAMS_AT_MOST: std::time::Duration = std::time::Duration::from_secs(150);
+/// The program test has more to make: up to eight programs in four sorts. Its turns never
+/// begin while something is being made (the processor would be busier in some turns than in
+/// others): after this it ends with nothing kept.
+const BUILD_PROGRAMS_AT_MOST: std::time::Duration = std::time::Duration::from_secs(300);
 /// The programs get their place as the test begins, and are seen by the next dispatch of each.
 const BUILD_PROGRAMS_AT_LEAST: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -205,10 +207,25 @@ pub(super) fn step() {
     if test.turns.is_empty() {
         let waited = test.began.elapsed() > if kind == Kind::Light { BUILD_AT_MOST } else { BUILD_PROGRAMS_AT_MOST };
         let made: Option<Vec<usize>> = match kind {
+            // Not while builds are being made, unless it waited (0.5.7: they ran for minutes).
+            Kind::Light if !waited && vannum::builds_in_flight() > 0 => None,
             Kind::Light => (0..vannum::light_sorts().len()).map(|at| vannum::light_sort_made(at, waited)).collect(),
             Kind::Programs if test.began.elapsed() < BUILD_PROGRAMS_AT_LEAST => None,
-            Kind::Programs => tuning::made(waited),
+            Kind::Programs => tuning::made(test.began.elapsed()),
         };
+        if made.is_none() && waited && kind == Kind::Programs {
+            tracing::info!(
+                still = ?tuning::still_making(),
+                "program test (F10): the builds took too long; it ends rather than time the turns while they run"
+            );
+            end(&mut guard, "stopped");
+            return;
+        }
+        if made.as_ref().is_some_and(|m| m.iter().skip(1).all(|&n| n == 0)) && kind == Kind::Programs {
+            tracing::info!(?made, "program test (F10): no other build of these programs to try");
+            end(&mut guard, "stopped");
+            return;
+        }
         let Some(made) = made else {
             let done = if kind == Kind::Light { vannum::light_sorts_progress() } else { tuning::progress() };
             if done != test.built {
@@ -265,7 +282,10 @@ fn end(guard: &mut Option<Test>, how: &str) {
     let Some(test) = guard.take() else { return };
     tracing::info!(how, "{}: ended", test.kind.name());
     match test.kind {
-        Kind::Light => vannum::hold_light_sort(None),
+        Kind::Light => {
+            vannum::hold_light_sort(None);
+            vannum::light_test_over();
+        }
         Kind::Programs => tuning::end(how == "done"),
     }
     abtest::tries(test.kind.name(), None);

@@ -72,6 +72,21 @@ struct Program {
     own: usize,
 }
 
+/// What one turn's reports said.
+struct Seen {
+    trial: usize,
+    /// Each program's ms a frame: sum, reports it ran in.
+    times: Vec<(f64, u32)>,
+    /// The graphics queue's whole time a frame: sum, reports.
+    graphics: (f64, u32),
+}
+
+impl Seen {
+    fn graphics(&self) -> Option<f64> {
+        (self.graphics.1 > 0).then(|| self.graphics.0 / f64::from(self.graphics.1))
+    }
+}
+
 struct Test {
     programs: Vec<Program>,
     /// What each trial runs: the first "as it was", the others a sort.
@@ -81,8 +96,7 @@ struct Test {
     ready: Vec<Vec<bool>>,
     /// The turn running now and its trial.
     now: Option<(usize, usize)>,
-    /// By turn: its trial, and each program's ms a frame (sum, reports it ran in).
-    seen: BTreeMap<usize, (usize, Vec<(f64, u32)>)>,
+    seen: BTreeMap<usize, Seen>,
     /// Once the sorts' turns are over: by program, the sort that won and how, and the turn
     /// where the winners' turns together begin.
     winners: Option<(Vec<Option<(usize, Found)>>, usize)>,
@@ -94,19 +108,27 @@ fn test() -> std::sync::MutexGuard<'static, Option<Test>> {
     TEST.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The graphics queue's compute programs' ms a frame by hash, of the work of a report by
+/// queue, name and ms a frame. The compute queue's are left out (`LARP_ASYNC_COMPUTE`): their
+/// time is beside the graphics queue's, so another sort of them shows in neither.
+fn graphics_programs<'a>(work: impl Iterator<Item = (usize, &'a str, f64)>) -> Vec<(&'a str, &'a str, f64)> {
+    work.filter(|&(queue, _, _)| queue == crate::queues::GRAPHICS)
+        .filter_map(|(_, name, ms)| Some((compute_hash(name)?, name, ms)))
+        .collect()
+}
+
 /// With each report of the card's times (`crate::cardzones::report`), before the a/b test's
-/// line: every named piece of work with its ms a frame. Keeps the compute programs', and in a
-/// program test gives the turn running its programs' times.
-pub(crate) fn report<'a>(work: impl Iterator<Item = (&'a str, f64)>) {
+/// line: the compute programs' work by queue, name and ms a frame, and the graphics queue's
+/// whole time a frame. Keeps the programs', and in a program test gives the turn running its
+/// programs' times.
+pub(crate) fn report<'a>(work: impl Iterator<Item = (usize, &'a str, f64)>, graphics_ms: f64) {
     let mut by_hash: HashMap<String, f64> = HashMap::new();
     {
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-        for (name, ms) in work {
-            if let Some(hash) = compute_hash(name) {
-                *by_hash.entry(hash.to_owned()).or_default() += ms;
-                if !last.names.contains_key(hash) {
-                    last.names.insert(hash.to_owned(), name.to_owned());
-                }
+        for (hash, name, ms) in graphics_programs(work) {
+            *by_hash.entry(hash.to_owned()).or_default() += ms;
+            if !last.names.contains_key(hash) {
+                last.names.insert(hash.to_owned(), name.to_owned());
             }
         }
         last.report = Some(by_hash.clone());
@@ -114,21 +136,26 @@ pub(crate) fn report<'a>(work: impl Iterator<Item = (&'a str, f64)>) {
     let mut guard = test();
     let Some(test) = guard.as_mut() else { return };
     let Some((turn, trial)) = test.now else { return };
-    let entry = test.seen.entry(turn).or_insert_with(|| (trial, vec![(0.0, 0); test.programs.len()]));
+    let entry = test.seen.entry(turn).or_insert_with(|| Seen { trial, times: vec![(0.0, 0); test.programs.len()], graphics: (0.0, 0) });
     let mut text = Vec::new();
     for (p, program) in test.programs.iter().enumerate() {
         let ms = by_hash.get(&program.hash).copied().unwrap_or(0.0);
         // A report it did not run in says nothing of it.
         if ms > 0.0 {
-            entry.1[p].0 += ms;
-            entry.1[p].1 += 1;
+            entry.times[p].0 += ms;
+            entry.times[p].1 += 1;
         }
         text.push(format!("{}={ms:.3}", program.hash));
+    }
+    if graphics_ms > 0.0 {
+        entry.graphics.0 += graphics_ms;
+        entry.graphics.1 += 1;
     }
     tracing::info!(
         turn,
         setting = label(&test.trials, trial),
         programs = text.join(" "),
+        graphics_queue_ms = %format!("{graphics_ms:.3}"),
         "program test (F10): this report's programs, ms a frame"
     );
 }
@@ -205,11 +232,29 @@ pub fn begin() -> Result<usize, String> {
     Ok(n)
 }
 
-/// By trial, how many programs have it: `None` while some are still being made, unless
-/// `waited`; then those count as not made.
-pub fn made(waited: bool) -> Option<Vec<usize>> {
-    let guard = test();
-    let test = guard.as_ref()?;
+/// A program that has not run for so long after it got its place is left out: it is not in
+/// this place any more, and nothing of it would be made.
+const UNUSED_AT_MOST: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// By trial, how many programs have it, once everything is made: `None` while something is
+/// still being made, of this test or another (the turns run with the processor as it plays).
+/// `since`: how long the test has been building.
+pub fn made(since: std::time::Duration) -> Option<Vec<usize>> {
+    let mut guard = test();
+    let test = guard.as_mut()?;
+    if since > UNUSED_AT_MOST && test.programs.iter().any(|p| !sorts::used(p.place)) {
+        test.programs.retain(|p| {
+            let used = sorts::used(p.place);
+            if !used {
+                tracing::info!(hash = p.hash, name = p.name, "program test (F10): not run since the test began, left out");
+                sorts::unwant(p.place);
+            }
+            used
+        });
+    }
+    if sorts::in_flight() > 0 {
+        return None;
+    }
     test.trials
         .iter()
         .map(|trial| match trial {
@@ -218,7 +263,7 @@ pub fn made(waited: bool) -> Option<Vec<usize>> {
                 .programs
                 .iter()
                 .filter(|p| p.own != *at)
-                .map(|p| sorts::made_at(p.place, *at, waited))
+                .map(|p| sorts::made_at(p.place, *at, false))
                 .try_fold(0, |n, made| Some(n + usize::from(made?))),
         })
         .collect()
@@ -230,7 +275,7 @@ pub fn progress() -> f32 {
     guard.as_ref().map_or(0.0, |t| sorts::progress(t.programs.iter().map(|p| p.place)))
 }
 
-/// What is still being made, for the log of a test that waited.
+/// What is still being made, for the log of a test that waited too long.
 pub fn still_making() -> Vec<String> {
     sorts::still_making()
 }
@@ -289,6 +334,12 @@ impl Found {
         self.clear_of(self.before_ms)
     }
 
+    /// Not measured enough, or longer by more than the noise rule allows: what a whole queue's
+    /// time must not be with the picks.
+    pub(crate) fn costlier(&self) -> bool {
+        self.rounds < MIN_ROUNDS || -self.gain_ms > MIN_GAIN_MS.max(NOISE_TIMES * self.drift_ms)
+    }
+
     /// Clearly faster, the share taken of `of` ms.
     pub(crate) fn clear_of(&self, of: f64) -> bool {
         self.rounds >= MIN_ROUNDS
@@ -334,11 +385,11 @@ pub fn confirm(next: usize) -> Vec<usize> {
     for (p, program) in test.programs.iter().enumerate() {
         let turns: Vec<Option<(usize, f64)>> = (0..=last)
             .map(|turn| {
-                let (trial, times) = test.seen.get(&turn)?;
-                let (sum, n) = times[p];
+                let seen = test.seen.get(&turn)?;
+                let (sum, n) = seen.times[p];
                 // A sort this program did not have ran as it was: no round of that sort.
-                let ready = *trial == 0 || test.ready.get(*trial).is_some_and(|r| r[p]);
-                (n > 0 && ready).then(|| (*trial, sum / f64::from(n)))
+                let ready = seen.trial == 0 || test.ready.get(seen.trial).is_some_and(|r| r[p]);
+                (n > 0 && ready).then(|| (seen.trial, sum / f64::from(n)))
             })
             .collect();
         let found = judge(&turns, test.trials.len());
@@ -385,6 +436,8 @@ pub fn end(done: bool) {
     let Some(test) = test().take() else { return };
     for p in &test.programs {
         sorts::hold_place(p.place, None);
+        // What is not made yet does not go on into later play or a later test.
+        sorts::unwant(p.place);
     }
     if !done {
         tracing::info!("program test (F10): stopped before its end, nothing picked");
@@ -397,24 +450,30 @@ pub fn end(done: bool) {
     // The winners together: all the programs' time, those that ran in every turn of it.
     let last = test.seen.keys().next_back().copied().unwrap_or(0);
     let range = from.saturating_sub(1)..=last;
-    let ran = |p: usize| range.clone().all(|turn| test.seen.get(&turn).is_some_and(|(_, times)| times[p].1 > 0));
+    let ran = |p: usize| range.clone().all(|turn| test.seen.get(&turn).is_some_and(|seen| seen.times[p].1 > 0));
     let counted: Vec<usize> = (0..test.programs.len()).filter(|&p| ran(p)).collect();
     let picks = test.trials.len();
-    let together: Vec<Option<(usize, f64)>> = (0..=last)
-        .map(|turn| {
-            let (trial, times) = test.seen.get(&turn).filter(|_| range.contains(&turn))?;
-            let ms = counted.iter().map(|&p| times[p].0 / f64::from(times[p].1)).sum::<f64>();
-            match *trial {
-                0 => Some((0, ms)),
-                t if t == picks => Some((1, ms)),
-                _ => None,
-            }
-        })
-        .collect();
+    // By turn of it, "as it was" as trial 0 and the winners as 1, with `ms` of what was seen.
+    let series = |ms: &dyn Fn(&Seen) -> Option<f64>| -> Vec<Option<(usize, f64)>> {
+        (0..=last)
+            .map(|turn| {
+                let seen = test.seen.get(&turn).filter(|_| range.contains(&turn))?;
+                match seen.trial {
+                    0 => Some((0, ms(seen)?)),
+                    t if t == picks => Some((1, ms(seen)?)),
+                    _ => None,
+                }
+            })
+            .collect()
+    };
+    let together = series(&|seen| Some(counted.iter().map(|&p| seen.times[p].0 / f64::from(seen.times[p].1)).sum()));
     let all_counted = winners.iter().enumerate().all(|(p, w)| w.is_none() || counted.contains(&p));
     let of: f64 = winners.iter().flatten().map(|(_, f)| f.before_ms).sum();
     let found = judge(&together, 2).remove(0);
-    let clear = all_counted && found.clear_of(of);
+    // The graphics queue's whole time: what the picks save must not have gone onto other work.
+    let queue = judge(&series(&Seen::graphics), 2).remove(0);
+    let queue_ok = !queue.costlier();
+    let clear = all_counted && found.clear_of(of) && queue_ok;
     tracing::info!(
         programs = counted.len(),
         all_winners_counted = all_counted,
@@ -424,9 +483,16 @@ pub fn end(done: bool) {
         drift_ms = %format!("{:.3}", found.drift_ms),
         winners_ms = %format!("{of:.3}"),
         every_round = found.every_round,
+        graphics_queue_rounds = queue.rounds,
+        graphics_queue_gain_ms = %format!("{:.3}", queue.gain_ms),
+        graphics_queue_drift_ms = %format!("{:.3}", queue.drift_ms),
         clear,
         "program test (F10): the picks together against as it was"
     );
+    if !queue_ok {
+        tracing::info!("program test (F10): the graphics queue took longer with the picks, nothing saved");
+        return;
+    }
     if !clear {
         tracing::info!("program test (F10): the picks together were not clearly faster, nothing saved");
         return;
@@ -581,6 +647,14 @@ mod program_test_tests {
         assert_eq!(compute_hash("compute 39f0e9aeb156a61c"), Some("39f0e9aeb156a61c"));
         assert_eq!(compute_hash("IrradianceCache_Shade [compute a53a7977fe762268]"), Some("a53a7977fe762268"));
         assert_eq!(compute_hash("Gather [compute 6697dff15287e544] (compute queue)"), None);
+        // What reaches the report: the compute queue's are left out.
+        let work = [
+            (0, "compute 39f0e9aeb156a61c", 2.3),
+            (1, "Gather [compute 6697dff15287e544]", 0.6),
+            (0, "draws: vertex e732a8b4bea4c0dd + pixel 456f02b52910aabc", 1.9),
+        ];
+        let kept = graphics_programs(work.into_iter());
+        assert_eq!(kept, [("39f0e9aeb156a61c", "compute 39f0e9aeb156a61c", 2.3)]);
         assert_eq!(compute_hash("draws: VS_TileGridDefaultPass [vertex e732a8b4bea4c0dd] + pixel 456f02b52910aabc"), None);
         assert_eq!(compute_hash("compute 39f0e9aeb156a61"), None);
         assert_eq!(compute_hash("compute zzzzzzzzzzzzzzzz"), None);
@@ -609,6 +683,11 @@ mod program_test_tests {
         assert_eq!(judge(&once, 2)[0].rounds, 1);
         assert!(!judge(&once, 2)[0].clear());
         assert!(!judge(&[], 2)[0].clear());
+        // A whole queue: as long or shorter is fine, longer by more than the drift is not.
+        let queue = |picks: f64| judge(&[t(0, 20.0), t(0, 20.0), t(1, picks), t(0, 20.1), t(1, picks), t(0, 20.0)], 2).remove(0);
+        assert!(!queue(19.5).costlier() && !queue(20.1).costlier());
+        assert!(queue(20.6).costlier());
+        assert!(judge(&[t(0, 20.0)], 2)[0].costlier(), "not measured");
     }
 
     #[test]
