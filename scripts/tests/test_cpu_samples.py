@@ -12,10 +12,14 @@ import cpu_samples
 
 # As crates/larp-gpu/src/cpusamples/tally.rs writes them (its test `report_shares_and_blocks`).
 LOG = """\
-2026-12-29T10:00:00.000000Z  INFO larp_gpu::cpusamples: cpu samples: image vodka.exe at 0x7ff600000000, size 0x2000000, timestamp 6770abcd, pdb 123456789ABCDEF001020304050607083 vodka.pdb; 3000 samples a second (LARP_CPU_SAMPLES)
-2026-12-29T10:00:05.000000Z  INFO larp_gpu::cpusamples: cpu samples of "larp-list-#" (Mcycles): total=6.00; modules vodka.exe=4.00 amdxc64.dll=2.00; own blocks 0x1230=3.00 0x2010=1.00
-2026-12-29T10:00:05.000000Z  INFO larp_gpu::cpusamples: cpu samples of "unnamed (title, driver)" (Mcycles): total=14.00; modules ntdll.dll[syscall]=10.00 larp-image-0123456789abcdef.dll=3.50 vodka.exe=0.50; own blocks 0x1240=0.50
-2026-12-29T10:03:00.000000Z  INFO larp_gpu::cpusamples: cpu samples of "larp-list-#" (Mcycles): total=10.00; modules vodka.exe=10.00; own blocks 0x2000=10.00
+2026-12-29T10:00:00.000000Z  INFO larp_gpu::cpusamples: cpu samples: image vodka.exe at 0x7ff600000000, size 0x2000000, timestamp 6770abcd, pdb 123456789ABCDEF001020304050607083 vodka.pdb; 1000 samples a second (LARP_CPU_SAMPLES)
+2026-12-29T10:00:05.000000Z  INFO larp_gpu::cpusamples: cpu samples of "larp-list-#" (Mcycles): total=6.00; modules vodka.exe=4.00 amdxc64.dll=2.00
+2026-12-29T10:00:05.000000Z  INFO larp_gpu::cpusamples: cpu samples of "unnamed (title, driver)" (Mcycles): total=14.00; modules ntdll.dll[syscall]=10.00 larp-image-0123456789abcdef.dll=3.50 vodka.exe=0.50
+2026-12-29T10:00:30.000000Z  INFO larp_gpu::cpusamples: cpu samples since the start of "larp-list-#" (Mcycles): total=6.00; vodka.exe=4.00; blocks 0x1230=3.00 0x2010=1.00
+2026-12-29T10:00:30.000000Z  INFO larp_gpu::cpusamples: cpu samples since the start of "unnamed (title, driver)" (Mcycles): total=14.00; vodka.exe=0.50; blocks 0x1240=0.50
+2026-12-29T10:03:00.000000Z  INFO larp_gpu::cpusamples: cpu samples of "larp-list-#" (Mcycles): total=10.00; modules vodka.exe=10.00
+2026-12-29T10:03:30.000000Z  INFO larp_gpu::cpusamples: cpu samples since the start of "larp-list-#" (Mcycles): total=16.00; vodka.exe=14.00; blocks 0x2000=10.00 0x1230=3.00 0x2010=1.00
+2026-12-29T10:03:30.000000Z  INFO larp_gpu::cpusamples: cpu samples since the start of "unnamed (title, driver)" (Mcycles): total=14.00; vodka.exe=0.50; blocks 0x1240=0.50
 """
 
 MAP = """\
@@ -61,11 +65,21 @@ class CpuSamples(unittest.TestCase):
         self.assertEqual(intervals, 3)
         self.assertEqual(image["timestamp"], "6770abcd")
         self.assertAlmostEqual(kinds["larp-list-#"]["total"], 16.0)
+        self.assertAlmostEqual(kinds["larp-list-#"]["since"], 16.0)
+        self.assertAlmostEqual(kinds["larp-list-#"]["own"], 14.0)
         self.assertAlmostEqual(kinds["larp-list-#"]["blocks"][0x2000], 10.0)
         self.assertAlmostEqual(kinds["unnamed (title, driver)"]["modules"]["ntdll.dll[syscall]"], 10.0)
         kinds, _, intervals = cpu_samples.read_log(self.log, end_min=1)
         self.assertEqual(intervals, 2)
         self.assertAlmostEqual(kinds["larp-list-#"]["total"], 6.0)
+        self.assertAlmostEqual(kinds["larp-list-#"]["since"], 6.0)
+        self.assertNotIn(0x2000, kinds["larp-list-#"]["blocks"])
+        # From minute 1: the blocks since the start less those said before it.
+        kinds, _, intervals = cpu_samples.read_log(self.log, start_min=1)
+        self.assertEqual(intervals, 1)
+        self.assertEqual(dict(kinds["larp-list-#"]["blocks"]), {0x2000: 10.0})
+        self.assertAlmostEqual(kinds["larp-list-#"]["since"], 10.0)
+        self.assertAlmostEqual(kinds["unnamed (title, driver)"]["since"], 0.0)
 
     def test_map_and_names(self):
         rvas, names, stamp = cpu_samples.read_map(cpu_samples.map_text(str(self.zip)))
@@ -92,6 +106,9 @@ class CpuSamples(unittest.TestCase):
         self.assertIn("  6.25%   3.33%  larp_gpu::host::inner", text)
         self.assertIn("== unnamed (title, driver): 46.7%", text)
         self.assertIn("modules: ntdll.dll[syscall] 71.4%, larp-image-0123456789abcdef.dll 25.0%, vodka.exe 3.6%", text)
+        self.assertIn("busy code (29% of its samples, system calls left out): larp-image-0123456789abcdef.dll 87.5%, vodka.exe 12.5%",
+                      text)
+        self.assertIn("vodka.exe 87.5% of the kind; its functions (share of the kind, of all; the blocks listed hold 100% of it)", text)
         out = io.StringIO()
         cpu_samples.report(kinds, None, out=out)
         self.assertIn("vodka.exe+0x2000", out.getvalue())

@@ -28,6 +28,9 @@ mod byteviews;
 mod cullfirst;
 mod cpuuse;
 mod cpusamples;
+/// Stops the processor sampler of a measuring run before the process ends its threads
+/// (`larp_loader::before_threads_end`).
+pub use cpusamples::stop as stop_cpu_samples;
 pub mod nvprofile;
 mod pix;
 mod made;

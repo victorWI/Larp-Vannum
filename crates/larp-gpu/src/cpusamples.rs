@@ -7,30 +7,39 @@
 //! and visits the process's threads in turn. A thread that used processor cycles since it was
 //! last looked at (`QueryThreadCycleTime`) is stopped, its instruction pointer read and let
 //! go again; the sample weighs the cycles it used since its last sample, so a thread that ran
-//! twice as much counts twice as much. About `LARP_CPU_SAMPLES` samples a second (3000 by
-//! default; `0`: none).
+//! twice as much counts twice as much. About `LARP_CPU_SAMPLES` samples a second (1000 by
+//! default; `0`: none). That thread does nothing else: the thread list, the names, the module
+//! list, the tallies and the log lines are another thread's ("vannum-cpu-tally", at normal
+//! priority), so no work of the sampler's own outranks the title's threads for longer than
+//! one look.
 //!
 //! The stopped thread may hold any lock: the heap's, the loader's, the log's, one of ours.
 //! Between stopping and letting it go the sampler therefore makes exactly one call,
 //! `GetThreadContext` into a context on its own stack, and stores nothing until the thread
-//! runs again; the sample goes into a buffer allocated up front. Everything that may take a
-//! lock (the thread list from Toolhelp, the names, the module list, the report and its log
-//! lines) happens while no thread is stopped. The sampler never stops itself.
+//! runs again; the sample goes into a buffer allocated up front. The two threads share the
+//! thread list and the buffer under one lock, which the sampler holds for its whole wake-up
+//! and the other only to swap buffers or change the list: the sampler takes no lock while a
+//! thread is stopped. It never stops itself or the other thread. Before the process ends its
+//! other threads ([`stop`], from `larp_loader`'s exit), the sampler is told to stop and its
+//! answer awaited, so no thread is ended while it holds another stopped.
 //!
 //! Every 5 s it says (`tally`): the share of the sampled cycles by module, per thread kind as
-//! `cpuuse` names them; the busiest 64-byte blocks of vodka.exe, of the title's image and of
-//! the driver; and per kind, for `scripts/cpu_samples.py`, the weights by module and by
-//! 16-byte block of vodka.exe. Once: where vodka.exe is, its link time and the identity of
-//! its PDB, which the release publishes with its link map (`vodka-symbols.zip`).
+//! `cpuuse` names them, also with the samples in a system call left out ("busy code"); the
+//! busiest 64-byte blocks of vodka.exe, of the title's image and of the driver; and per kind,
+//! for `scripts/cpu_samples.py`, the weights by module. Every 30 s, since the start, per kind:
+//! the weights by 16-byte block of vodka.exe. Once: where vodka.exe is, its link time and the
+//! identity of its PDB, which the release publishes with its link map (`vodka-symbols.zip`).
 //!
-//! A sample at an address just after a `syscall` instruction is marked `[syscall]`: the thread
-//! was in the system when it was looked at (most often waiting). Its cycles were used since the
-//! last look, somewhere before the wait: a thread that works in short bursts and then waits
-//! shows as its waits.
+//! A sample in ntdll or win32u at an address just after a `syscall` instruction is marked
+//! `[syscall]`: the thread was in the system when it was looked at (most often waiting). Its
+//! cycles were used since the last look, somewhere before the wait: a thread that works in
+//! short bursts and then waits shows as its waits.
 
 mod tally;
 
 use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HMODULE};
@@ -52,8 +61,8 @@ unsafe extern "system" {
 }
 
 /// Samples a second when `LARP_CPU_SAMPLES` asks for no other number.
-const RATE: u32 = 3000;
-/// Samples kept between two reports at most (two reports' worth at the default rate).
+const RATE: u32 = 1000;
+/// Samples kept between two reports at most.
 const KEPT: usize = 32 * 1024;
 /// Samples taken in one wake-up at most (a coarse timer wakes the sampler every 15.6 ms).
 const MAX_TOKENS: f64 = 64.0;
@@ -61,6 +70,11 @@ const MAX_TOKENS: f64 = 64.0;
 const MAX_VISITS: usize = 32;
 const REFRESH: Duration = Duration::from_secs(2);
 const REPORT: Duration = Duration::from_secs(5);
+/// How often the blocks since the start are said, and how many per kind.
+const SINCE: Duration = Duration::from_secs(30);
+const SINCE_TOP: usize = 400;
+/// How long [`stop`] waits for the sampler's answer at most.
+const STOP_WAIT: Duration = Duration::from_millis(50);
 
 /// `LARP_CPU_SAMPLES`: samples a second (100 to 20000), `0` for none; anything else, or
 /// unset, is the default rate.
@@ -76,6 +90,15 @@ fn rate_of(value: Option<&str>) -> u32 {
     }
 }
 
+/// Asked to stop ([`stop`]); the sampler checks it before each thread it stops.
+static STOP: AtomicBool = AtomicBool::new(false);
+/// The sampler has begun (and checks [`STOP`] from then on).
+static RUNNING: AtomicBool = AtomicBool::new(false);
+/// The sampler's answer to [`STOP`]: it holds no thread stopped and stops none again.
+static STOPPED: AtomicBool = AtomicBool::new(false);
+/// A `ResumeThread` failed (said once, by the other thread).
+static RESUME_FAILED: AtomicBool = AtomicBool::new(false);
+
 /// Starts the sampler once; called only in a measuring run (`crate::cpuuse::line`).
 pub(crate) fn start() {
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -85,8 +108,22 @@ pub(crate) fn start() {
             tracing::info!("cpu samples: off (LARP_CPU_SAMPLES=0)");
             return;
         }
-        let _ = std::thread::Builder::new().name("vannum-cpu-samples".into()).spawn(move || run(rate));
+        let _ = std::thread::Builder::new().name("vannum-cpu-tally".into()).spawn(move || tally_loop(rate));
     });
+}
+
+/// Stops the sampler for good and waits (50 ms at most) until it holds no thread stopped:
+/// called before the process ends its other threads, which could end the sampler while it
+/// holds one. Takes no lock and allocates nothing; free when the sampler never started.
+pub fn stop() {
+    STOP.store(true, SeqCst);
+    if !RUNNING.load(SeqCst) {
+        return;
+    }
+    let until = Instant::now() + STOP_WAIT;
+    while !STOPPED.load(SeqCst) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// `GetThreadContext` wants a 16-byte aligned context.
@@ -103,14 +140,17 @@ unsafe fn rip_of(thread: HANDLE, context: &mut Aligned) -> Option<u64> {
     context.0.ContextFlags = CONTEXT_CONTROL_AMD64;
     // SAFETY: as the caller promises. From SuspendThread to ResumeThread: no allocation, no
     // log, no lock, no other call; the context is the caller's, already in memory.
-    unsafe {
+    let (ok, resumed) = unsafe {
         if SuspendThread(thread) == u32::MAX {
             return None;
         }
         let ok = GetThreadContext(thread, &mut context.0) != 0;
-        ResumeThread(thread);
-        ok.then_some(context.0.Rip)
+        (ok, ResumeThread(thread) != u32::MAX)
+    };
+    if !resumed {
+        RESUME_FAILED.store(true, SeqCst);
     }
+    ok.then_some(context.0.Rip)
 }
 
 fn cycles_of(thread: HANDLE) -> Option<u64> {
@@ -121,29 +161,113 @@ fn cycles_of(thread: HANDLE) -> Option<u64> {
 
 struct Watched {
     id: u32,
-    handle: HANDLE,
+    /// The thread's handle (a `HANDLE`, kept as a number so the list can be shared).
+    handle: usize,
     kind: u16,
     /// Its cycles at its last sample (or when it was first seen).
     last: u64,
     sampled: bool,
 }
 
-struct Sampler {
-    me: u32,
+/// What the two threads share, under [`SHARED`].
+struct Shared {
     threads: Vec<Watched>,
     cursor: usize,
-    kinds: Vec<String>,
     /// Allocated once; `taken` of them hold this interval's samples.
     samples: Box<[Sample]>,
     taken: usize,
     dropped: u64,
     busy: Duration,
     held: Duration,
-    modules: Vec<Module>,
-    own: Option<usize>,
 }
 
-impl Sampler {
+static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
+
+fn shared() -> std::sync::MutexGuard<'static, Option<Shared>> {
+    SHARED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Shared {
+    /// One wake-up's samples, `tokens` of them at most. `me`: the sampler's thread.
+    fn tick(&mut self, tokens: &mut f64, context: &mut Aligned, me: u32) {
+        let n = self.threads.len();
+        let mut visits = 0;
+        while *tokens >= 1.0 && visits < n.min(MAX_VISITS) && !STOP.load(SeqCst) {
+            visits += 1;
+            let t = &mut self.threads[self.cursor];
+            self.cursor = (self.cursor + 1) % n;
+            if t.id == me {
+                continue;
+            }
+            let handle = t.handle as HANDLE;
+            let Some(cycles) = cycles_of(handle) else { continue };
+            if cycles <= t.last {
+                continue; // it has not run since its last sample
+            }
+            *tokens -= 1.0;
+            if self.taken == self.samples.len() {
+                self.dropped += 1;
+                t.last = cycles; // its weight is lost with the sample, not given to the next
+                continue;
+            }
+            let from = Instant::now();
+            // SAFETY: our handle, opened with these rights; not this thread (above).
+            let rip = unsafe { rip_of(handle, context) };
+            self.held += from.elapsed();
+            if let Some(rip) = rip {
+                self.samples[self.taken] = Sample { rip, cycles: cycles - t.last, kind: t.kind, in_call: false };
+                self.taken += 1;
+                t.last = cycles;
+                t.sampled = true;
+            }
+        }
+    }
+}
+
+/// The sampler: wake-ups and samples, nothing else.
+fn sample_loop(rate: u32) {
+    // SAFETY: this thread's own priority and id. Time-critical: a stopped thread waits for the
+    // sampler to be scheduled again, and must not wait behind the title's threads.
+    let me = unsafe {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        GetCurrentThreadId()
+    };
+    // SAFETY: a zeroed CONTEXT is valid; on this thread's stack for good, so a sample writes
+    // into memory already there.
+    let mut context = Aligned(unsafe { std::mem::zeroed() });
+    RUNNING.store(true, SeqCst);
+    let mut last = Instant::now();
+    let mut tokens = 0.0;
+    loop {
+        if STOP.load(SeqCst) {
+            STOPPED.store(true, SeqCst);
+            loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        let now = Instant::now();
+        tokens = (tokens + now.duration_since(last).as_secs_f64() * f64::from(rate)).min(MAX_TOKENS);
+        last = now;
+        let mut guard = shared();
+        if let Some(s) = guard.as_mut() {
+            s.tick(&mut tokens, &mut context, me);
+            s.busy += now.elapsed();
+        }
+    }
+}
+
+/// The other thread's own state: the kinds' names, the spare buffer, the modules.
+struct Tally {
+    me: u32,
+    kinds: Vec<String>,
+    spare: Box<[Sample]>,
+    modules: Vec<Module>,
+    own: Option<usize>,
+    since: tally::Since,
+}
+
+impl Tally {
     fn kind(&mut self, name: &str) -> u16 {
         let group = crate::cpuuse::group_of(name);
         let i = self.kinds.iter().position(|k| *k == group).unwrap_or_else(|| {
@@ -154,31 +278,38 @@ impl Sampler {
     }
 
     /// The process's threads again: those that ended let go, new ones opened, every name
-    /// asked again (a thread may be named after it starts).
+    /// asked again (a thread may be named after it starts). The names are asked without the
+    /// shared lock.
     fn refresh_threads(&mut self) {
-        let mut ids = Vec::with_capacity(self.threads.len() + 16);
+        let mut ids = Vec::with_capacity(256);
         crate::cpuuse::each_thread(|id| ids.push(id));
+        ids.retain(|&id| id != self.me);
         ids.sort_unstable();
+        let kinds: Vec<u16> = ids.iter().map(|&id| self.kind(&crate::stall::name_of(id))).collect();
+        let kind_of = |id: u32| ids.binary_search(&id).ok().map(|i| kinds[i]);
+        let mut guard = shared();
+        let Some(s) = guard.as_mut() else { return };
         // A thread that ended may leave its id to a new one while its handle still names it.
-        self.threads.retain(|t| {
+        s.threads.retain_mut(|t| {
             let mut code = 0;
             // SAFETY: our handle; writes one u32.
-            let alive = unsafe { GetExitCodeThread(t.handle, &mut code) } != 0 && code == 259; // STILL_ACTIVE
-            let keep = alive && ids.binary_search(&t.id).is_ok();
-            if !keep {
-                // SAFETY: our handle, closed once.
-                unsafe { CloseHandle(t.handle) };
+            let alive = unsafe { GetExitCodeThread(t.handle as HANDLE, &mut code) } != 0 && code == 259; // STILL_ACTIVE
+            match kind_of(t.id).filter(|_| alive) {
+                Some(kind) => {
+                    t.kind = kind;
+                    true
+                }
+                None => {
+                    // SAFETY: our handle, closed once.
+                    unsafe { CloseHandle(t.handle as HANDLE) };
+                    false
+                }
             }
-            keep
         });
-        for i in 0..self.threads.len() {
-            let name = crate::stall::name_of(self.threads[i].id);
-            self.threads[i].kind = self.kind(&name);
-        }
-        let mut known: Vec<u32> = self.threads.iter().map(|t| t.id).collect();
+        let mut known: Vec<u32> = s.threads.iter().map(|t| t.id).collect();
         known.sort_unstable();
-        for id in ids {
-            if id == self.me || known.binary_search(&id).is_ok() {
+        for (&id, &kind) in ids.iter().zip(&kinds) {
+            if known.binary_search(&id).is_ok() {
                 continue;
             }
             // SAFETY: opens a handle we close when the thread ends.
@@ -191,10 +322,9 @@ impl Sampler {
                 unsafe { CloseHandle(handle) };
                 continue;
             };
-            let kind = self.kind(&crate::stall::name_of(id));
-            self.threads.push(Watched { id, handle, kind, last, sampled: false });
+            s.threads.push(Watched { id, handle: handle as usize, kind, last, sampled: false });
         }
-        self.cursor %= self.threads.len().max(1);
+        s.cursor %= s.threads.len().max(1);
     }
 
     fn refresh_modules(&mut self) {
@@ -204,63 +334,53 @@ impl Sampler {
         self.modules = modules;
     }
 
-    /// One wake-up's samples, `tokens` of them at most.
-    fn tick(&mut self, tokens: &mut f64, context: &mut Aligned) {
-        let n = self.threads.len();
-        let mut visits = 0;
-        while *tokens >= 1.0 && visits < n.min(MAX_VISITS) {
-            visits += 1;
-            let t = &mut self.threads[self.cursor];
-            self.cursor = (self.cursor + 1) % n;
-            let Some(cycles) = cycles_of(t.handle) else { continue };
-            if cycles <= t.last {
-                continue; // it has not run since its last sample
-            }
-            *tokens -= 1.0;
-            if self.taken == self.samples.len() {
-                self.dropped += 1;
-                continue;
-            }
-            let from = Instant::now();
-            // SAFETY: our handle, opened with these rights; never this thread (`refresh_threads`).
-            let rip = unsafe { rip_of(t.handle, context) };
-            self.held += from.elapsed();
-            if let Some(rip) = rip {
-                self.samples[self.taken] = Sample { rip, cycles: cycles - t.last, kind: t.kind, in_call: false };
-                self.taken += 1;
-                t.last = cycles;
-                t.sampled = true;
-            }
-        }
-    }
-
     fn report(&mut self, wall: Duration) {
+        // The interval's samples, by swapping buffers: the sampler goes on at once.
+        let (taken, dropped, busy, held, threads) = {
+            let mut guard = shared();
+            let Some(s) = guard.as_mut() else { return };
+            std::mem::swap(&mut s.samples, &mut self.spare);
+            let threads = s.threads.iter().filter(|t| t.sampled).count();
+            for t in &mut s.threads {
+                t.sampled = false;
+            }
+            let out = (s.taken, s.dropped, s.busy, s.held, threads);
+            (s.taken, s.dropped, s.busy, s.held) = (0, 0, Duration::ZERO, Duration::ZERO);
+            out
+        };
         self.refresh_modules();
-        let samples = &mut self.samples[..self.taken];
+        let samples = &mut self.spare[..taken];
+        // Only the system's own stubs make system calls.
+        let calls: Vec<bool> = self.modules.iter().map(|m| matches!(m.name.to_ascii_lowercase().as_str(), "ntdll.dll" | "win32u.dll")).collect();
         let mut at_call: HashMap<u64, bool> = HashMap::new();
         for s in samples.iter_mut() {
-            s.in_call = *at_call.entry(s.rip).or_insert_with(|| after_syscall(s.rip));
+            s.in_call = tally::module_of(&self.modules, s.rip).is_some_and(|m| calls[m])
+                && *at_call.entry(s.rip).or_insert_with(|| after_syscall(s.rip));
         }
-        let threads = self.threads.iter().filter(|t| t.sampled).count();
+        self.since.add(samples, &self.modules, self.own);
         let cx = tally::Context {
             kinds: &self.kinds,
             modules: &self.modules,
             own: self.own,
             wall_s: wall.as_secs_f64(),
             threads,
-            dropped: self.dropped,
-            busy_s: self.busy.as_secs_f64(),
-            held_s: self.held.as_secs_f64(),
+            dropped,
+            busy_s: busy.as_secs_f64(),
+            held_s: held.as_secs_f64(),
         };
         for line in tally::lines(samples, &cx) {
             tracing::info!("{line}");
         }
-        self.taken = 0;
-        self.dropped = 0;
-        self.busy = Duration::ZERO;
-        self.held = Duration::ZERO;
-        for t in &mut self.threads {
-            t.sampled = false;
+        if RESUME_FAILED.swap(false, SeqCst) {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| tracing::warn!("cpu samples: a thread could not be let go again (ResumeThread failed)"));
+        }
+    }
+
+    fn since_lines(&self) {
+        let own = self.own.map_or("vodka.exe", |i| self.modules[i].name.as_str());
+        for line in self.since.lines(&self.kinds, own, SINCE_TOP) {
+            tracing::info!("{line}");
         }
     }
 }
@@ -358,51 +478,52 @@ fn image_line(modules: &[Module], own: Option<usize>) -> Option<String> {
     Some(tally::image_line(&m.name, m.base, u64::from(size), stamp, pdb))
 }
 
-fn run(rate: u32) {
-    // SAFETY: this thread's own priority. Time-critical: a stopped thread waits for the sampler
-    // to be scheduled again, and must not wait behind the title's threads.
-    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
-    let mut s = Sampler {
+/// The other thread: the thread list, the modules, the reports; at normal priority.
+fn tally_loop(rate: u32) {
+    let mut t = Tally {
         // SAFETY: a plain query.
         me: unsafe { GetCurrentThreadId() },
+        kinds: Vec::new(),
+        spare: vec![Sample::default(); KEPT].into_boxed_slice(),
+        modules: Vec::new(),
+        own: None,
+        since: tally::Since::default(),
+    };
+    t.refresh_modules();
+    match image_line(&t.modules, t.own) {
+        Some(line) => tracing::info!("{line}; {rate} samples a second (LARP_CPU_SAMPLES)"),
+        None => tracing::info!("cpu samples: {rate} a second (LARP_CPU_SAMPLES); our executable's headers not read"),
+    }
+    *shared() = Some(Shared {
         threads: Vec::new(),
         cursor: 0,
-        kinds: Vec::new(),
         samples: vec![Sample::default(); KEPT].into_boxed_slice(),
         taken: 0,
         dropped: 0,
         busy: Duration::ZERO,
         held: Duration::ZERO,
-        modules: Vec::new(),
-        own: None,
-    };
-    s.refresh_modules();
-    match image_line(&s.modules, s.own) {
-        Some(line) => tracing::info!("{line}; {rate} samples a second (LARP_CPU_SAMPLES)"),
-        None => tracing::info!("cpu samples: {rate} a second (LARP_CPU_SAMPLES); our executable's headers not read"),
+    });
+    t.refresh_threads();
+    if std::thread::Builder::new().name("vannum-cpu-samples".into()).spawn(move || sample_loop(rate)).is_err() {
+        return;
     }
-    s.refresh_threads();
-    // SAFETY: a zeroed CONTEXT is valid; on this thread's stack for good, so a sample writes
-    // into memory already there.
-    let mut context = Aligned(unsafe { std::mem::zeroed() });
     let start = Instant::now();
-    let (mut last, mut refreshed, mut reported) = (start, start, start);
-    let mut tokens = 0.0;
-    loop {
-        std::thread::sleep(Duration::from_millis(1));
+    let (mut refreshed, mut reported, mut said) = (start, start, start);
+    while !STOP.load(SeqCst) {
+        std::thread::sleep(Duration::from_millis(250));
         let now = Instant::now();
-        tokens = (tokens + now.duration_since(last).as_secs_f64() * f64::from(rate)).min(MAX_TOKENS);
-        last = now;
         if now.duration_since(refreshed) >= REFRESH {
-            s.refresh_threads();
+            t.refresh_threads();
             refreshed = now;
         }
         if now.duration_since(reported) >= REPORT {
-            s.report(now.duration_since(reported));
+            t.report(now.duration_since(reported));
             reported = now;
         }
-        s.tick(&mut tokens, &mut context);
-        s.busy += now.elapsed();
+        if now.duration_since(said) >= SINCE {
+            t.since_lines();
+            said = now;
+        }
     }
 }
 
@@ -412,12 +533,12 @@ mod tests {
 
     #[test]
     fn the_switch_reads_as_a_rate() {
-        assert_eq!(rate_of(None), 3000);
+        assert_eq!(rate_of(None), 1000);
         assert_eq!(rate_of(Some("0")), 0);
         assert_eq!(rate_of(Some(" 0 ")), 0);
-        assert_eq!(rate_of(Some("1")), 3000);
-        assert_eq!(rate_of(Some("on")), 3000);
-        assert_eq!(rate_of(Some("")), 3000);
+        assert_eq!(rate_of(Some("1")), 1000);
+        assert_eq!(rate_of(Some("on")), 1000);
+        assert_eq!(rate_of(Some("")), 1000);
         assert_eq!(rate_of(Some("50")), 100);
         assert_eq!(rate_of(Some("8000")), 8000);
         assert_eq!(rate_of(Some("100000")), 20_000);

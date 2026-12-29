@@ -103,13 +103,21 @@ pub fn dump_stacks() {
         if thread.is_null() {
             continue;
         }
+        let name = name_of(thread);
+        // The processor sampler stops other threads itself: stopped here while it holds one,
+        // that one could hold what the unwinder needs.
+        if name == "vannum-cpu-samples" {
+            let _ = writeln!(stderr, "  thread {id} \"{name}\" (not stopped: it stops threads itself)");
+            // SAFETY: we opened it.
+            unsafe { CloseHandle(thread) };
+            continue;
+        }
         // SAFETY: zeroed is a valid CONTEXT.
         let mut context = Aligned(unsafe { std::mem::zeroed() });
         let (frames, (priority, base)) = frames_of(thread, &mut context);
         let _ = writeln!(
             stderr,
-            "  thread {id} \"{}\" start {} priority {priority} (base {base})",
-            name_of(thread),
+            "  thread {id} \"{name}\" start {} priority {priority} (base {base})",
             locate(start_of(thread))
         );
         if let Some((image, size)) = title

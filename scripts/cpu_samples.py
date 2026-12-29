@@ -6,10 +6,12 @@ Usage: cpu_samples.py <log> [--symbols vodka-symbols.zip | --map vodka.map] [--f
 
 The log is logs/vannum-measure.log (or any log with LARP_CARD_TIMES on): every 5 s the sampler
 (crates/larp-gpu/src/cpusamples.rs) writes one line per thread kind with the cycles it saw by
-module and by 16-byte block of vodka.exe. This sums those lines over the run (or the minutes
-asked for, counted from the log's first line) and names vodka.exe's blocks with the link map of
-the same build: vodka.map, in the release's vodka-symbols.zip. Without a map the blocks are
-printed as addresses.
+module, and every 30 s one per kind with the cycles since the start by 16-byte block of
+vodka.exe (its heaviest 400). This sums the module lines over the run (or the minutes asked for,
+counted from the log's first line), takes the blocks of those minutes from the lines since the
+start, and names them with the link map of the same build: vodka.map, in the release's
+vodka-symbols.zip. Without a map the blocks are printed as addresses. "Busy code" leaves out the
+samples taken in a system call (mostly waits) and rescales the rest.
 
 The map names the function a block starts in as the linker saw it: code the optimiser inlined
 counts for the function it was inlined into.
@@ -25,17 +27,25 @@ import subprocess
 import sys
 import zipfile
 
-KIND = re.compile(r'cpu samples of "(.*?)" \(Mcycles\): total=([\d.]+); modules (.*?); own blocks ?(.*)$')
+KIND = re.compile(r'cpu samples of "(.*?)" \(Mcycles\): total=([\d.]+); modules (.*)$')
+SINCE = re.compile(r'cpu samples since the start of "(.*?)" \(Mcycles\): total=([\d.]+); (\S+)=([\d.]+); blocks ?(.*)$')
 IMAGE = re.compile(r"cpu samples: image (\S+) at (0x[0-9a-f]+), size (0x[0-9a-f]+), timestamp ([0-9a-f]{8})")
 STAMP = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)")
 PAIR = re.compile(r"(\S+)=([\d.]+)")
 
 
+def new_kind():
+    return {"total": 0.0, "modules": collections.Counter(), "since": 0.0, "own": 0.0, "blocks": collections.Counter()}
+
+
 def read_log(path, start_min=None, end_min=None):
-    """Sums the per-kind lines: {kind: {"total", "modules": Counter, "blocks": Counter}}, and the
-    image line's fields (or None)."""
-    kinds = collections.defaultdict(lambda: {"total": 0.0, "modules": collections.Counter(), "blocks": collections.Counter()})
-    image, first, intervals, inside = None, None, 0, True
+    """Per kind: the 5-s lines summed over the minutes asked for ("total", "modules"), and the
+    blocks of vodka.exe from the lines since the start: the last one in those minutes less the
+    last one before them ("since": the kind's cycles, "own": those in vodka.exe, "blocks").
+    Also the image line's fields (or None) and how many 5-s lines were summed."""
+    kinds = collections.defaultdict(new_kind)
+    before, after = {}, {}
+    image, first, intervals, where = None, None, 0, "in"
     with open(path, encoding="utf-8", errors="replace") as lines:
         text = lines.read().splitlines()
     for line in text:
@@ -44,23 +54,32 @@ def read_log(path, start_min=None, end_min=None):
             at = datetime.datetime.fromisoformat(stamp.group(1))
             first = first or at
             minute = (at - first).total_seconds() / 60
-            inside = not ((start_min is not None and minute < start_min) or (end_min is not None and minute > end_min))
+            where = ("before" if start_min is not None and minute < start_min
+                     else "after" if end_min is not None and minute > end_min else "in")
         if found := IMAGE.search(line):
             image = {"name": found.group(1), "base": int(found.group(2), 16), "size": int(found.group(3), 16),
                      "timestamp": found.group(4)}
             continue
-        if not inside:
+        if found := SINCE.search(line):
+            if where != "after":
+                (before if where == "before" else after)[found.group(1)] = (
+                    float(found.group(2)), float(found.group(4)),
+                    {int(rva, 16): float(w) for rva, w in PAIR.findall(found.group(5))})
             continue
-        found = KIND.search(line)
-        if not found:
+        if where != "in" or not (found := KIND.search(line)):
             continue
         kind = kinds[found.group(1)]
         kind["total"] += float(found.group(2))
         for name, weight in PAIR.findall(found.group(3)):
             kind["modules"][name] += float(weight)
-        for rva, weight in PAIR.findall(found.group(4)):
-            kind["blocks"][int(rva, 16)] += float(weight)
         intervals += 1
+    for name, (total, own, blocks) in after.items():
+        old_total, old_own, old_blocks = before.get(name, (0.0, 0.0, {}))
+        kind = kinds[name]
+        kind["since"], kind["own"] = max(total - old_total, 0.0), max(own - old_own, 0.0)
+        for rva, weight in blocks.items():
+            if weight > old_blocks.get(rva, 0.0):
+                kind["blocks"][rva] = weight - old_blocks.get(rva, 0.0)
     return dict(kinds), image, intervals
 
 
@@ -149,10 +168,20 @@ def function_of(rvas, names, rva):
     return names[i] if i >= 0 else None
 
 
+def busy_code(modules):
+    """The modules' weights with the samples in a system call left out."""
+    return collections.Counter({m: w for m, w in modules.items() if not m.endswith("[syscall]")})
+
+
+def shares(modules, total, n=10):
+    return ", ".join(f"{m} {100 * w / total:.1f}%" for m, w in modules.most_common(n) if total and w / total >= 0.005)
+
+
 def report(kinds, symbols=None, top=25, only=None, out=None):
     out = out or sys.stdout
     everything = sum(k["total"] for k in kinds.values())
-    if everything <= 0:
+    since_all = sum(k["since"] for k in kinds.values())
+    if everything <= 0 and since_all <= 0:
         print("No processor samples in this log (LARP_CARD_TIMES on, LARP_CPU_SAMPLES not 0?).", file=out)
         return
     named = {}
@@ -167,34 +196,42 @@ def report(kinds, symbols=None, top=25, only=None, out=None):
         found = function_of(symbols[0], symbols[1], rva)
         return named.get(found, found) if found else f"vodka.exe+{rva:#x}"
 
-    order = sorted(kinds.items(), key=lambda kv: -kv[1]["total"])
-    every = {"total": everything, "modules": collections.Counter(), "blocks": collections.Counter()}
+    order = sorted(kinds.items(), key=lambda kv: -max(kv[1]["total"], kv[1]["since"]))
+    every = new_kind()
     for _, k in order:
+        for field in ("total", "since", "own"):
+            every[field] += k[field]
         every["modules"].update(k["modules"])
         every["blocks"].update(k["blocks"])
     for kind, k in [("all thread kinds", every)] + order:
         if only and only not in kind:
             continue
         total = k["total"]
-        print(f"\n== {kind}: {100 * total / everything:.1f}% of the sampled cycles ({total / 1e3:.1f} Gcycles)", file=out)
-        modules = ", ".join(f"{m} {100 * w / total:.1f}%" for m, w in k["modules"].most_common(10) if w / total >= 0.005)
-        print(f"   modules: {modules}", file=out)
+        share = 100 * total / everything if everything else 0.0
+        print(f"\n== {kind}: {share:.1f}% of the sampled cycles ({total / 1e3:.1f} Gcycles)", file=out)
+        print(f"   modules: {shares(k['modules'], total)}", file=out)
+        busy = busy_code(k["modules"])
+        running = sum(busy.values())
+        if total:
+            print(f"   busy code ({100 * running / total:.0f}% of its samples, system calls left out): {shares(busy, running)}",
+                  file=out)
         functions = collections.Counter()
         for rva, weight in k["blocks"].items():
             functions[name_of(rva)] += weight
-        own = sum(functions.values())
-        if not own:
+        if not functions or not k["since"]:
             continue
-        print("   vodka.exe's functions (share of the kind, of all):", file=out)
+        listed = sum(functions.values())
+        print(f"   vodka.exe {100 * k['own'] / k['since']:.1f}% of the kind; its functions (share of the kind, of all; "
+              f"the blocks listed hold {100 * listed / max(k['own'], 1e-9):.0f}% of it):", file=out)
         for name, weight in functions.most_common(top):
-            print(f"   {100 * weight / total:6.2f}% {100 * weight / everything:6.2f}%  {name}", file=out)
+            print(f"   {100 * weight / k['since']:6.2f}% {100 * weight / since_all:6.2f}%  {name}", file=out)
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("log")
     p.add_argument("--symbols", "--map", dest="symbols", help="vodka-symbols.zip or vodka.map of the same build")
-    p.add_argument("--from", dest="start", type=float, help="from this minute of the log")
+    p.add_argument("--from", dest="start", type=float, help="from this minute of the log (blocks: to the 30 s before)")
     p.add_argument("--to", dest="end", type=float, help="to this minute of the log")
     p.add_argument("--top", type=int, default=25, help="functions per kind")
     p.add_argument("--kind", help="only kinds whose name has this text")

@@ -109,7 +109,6 @@ pub(crate) fn lines(samples: &[Sample], cx: &Context) -> Vec<String> {
     // Per kind: its weight, by module, and our executable's blocks (both sizes).
     let mut by_kind: HashMap<u16, f64> = HashMap::new();
     let mut by_kind_module: HashMap<u16, HashMap<Place, f64>> = HashMap::new();
-    let mut fine: HashMap<u16, HashMap<u64, f64>> = HashMap::new();
     // Per (module, block): weight and per kind.
     let mut blocks: HashMap<(Option<usize>, u64), (f64, HashMap<u16, f64>)> = HashMap::new();
     let mut by_place: HashMap<Place, f64> = HashMap::new();
@@ -126,9 +125,6 @@ pub(crate) fn lines(samples: &[Sample], cx: &Context) -> Vec<String> {
             let block = blocks.entry((m, block_of(rva, BLOCK))).or_default();
             block.0 += w;
             *block.1.entry(s.kind).or_default() += w;
-            if Some(i) == cx.own {
-                *fine.entry(s.kind).or_default().entry(block_of(rva, FINE_BLOCK)).or_default() += w;
-            }
         }
     }
     let mut out = Vec::new();
@@ -165,6 +161,31 @@ pub(crate) fn lines(samples: &[Sample], cx: &Context) -> Vec<String> {
         if cx.dropped > 0 { format!(" ({} more not kept: buffer full)", cx.dropped) } else { String::new() },
         cx.busy_s / cx.wall_s.max(1e-9),
         1e3 * cx.held_s / cx.wall_s.max(1e-9),
+    ));
+    // The same with the samples in a system call left out and the rest rescaled: what the
+    // kind's code does while it runs.
+    let busy = kinds
+        .iter()
+        .filter(|(_, w)| pct(*w, all) >= 0.5)
+        .filter_map(|(k, _)| {
+            let running: HashMap<Place, f64> =
+                by_kind_module[k].iter().filter(|(p, _)| !p.1).map(|(p, w)| (*p, *w)).collect();
+            let total = running.values().fold(0.0, |t, w| t + w);
+            (total > 0.0).then(|| {
+                let modules = heaviest(&running)
+                    .into_iter()
+                    .filter(|(_, mw)| pct(*mw, total) >= 1.0)
+                    .take(8)
+                    .map(|(m, mw)| format!("{} {:.0}%", place_name(m), pct(mw, total)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{} ({:.0}% of its samples): {modules}", kind_name(*k), pct(total, by_kind[k]))
+            })
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    out.push(format!(
+        "cpu samples: busy code by thread kind (samples in a system call left out, the rest rescaled): {busy}"
     ));
     // The busiest blocks of a module, each with its share of all and the kind it ran on most.
     let top = |module: usize, n: usize| -> String {
@@ -207,25 +228,70 @@ pub(crate) fn lines(samples: &[Sample], cx: &Context) -> Vec<String> {
             ));
         }
     }
-    // For scripts/cpu_samples.py: weights (millions of cycles) per kind, by module and by our
-    // executable's fine blocks.
+    // For scripts/cpu_samples.py: weights (millions of cycles) per kind, by module.
     for (k, w) in &kinds {
         let modules = heaviest(&by_kind_module[k])
             .into_iter()
             .map(|(m, mw)| format!("{}={:.2}", place_name(m), mega(mw)))
             .collect::<Vec<_>>()
             .join(" ");
-        let own = fine.get(k).map_or_else(String::new, |blocks| {
-            heaviest(blocks)
-                .into_iter()
-                .take(300)
-                .map(|(rva, bw)| format!("{rva:#x}={:.2}", mega(bw)))
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
-        out.push(format!("cpu samples of \"{}\" (Mcycles): total={:.2}; modules {modules}; own blocks {own}", kind_name(*k), mega(*w)));
+        out.push(format!("cpu samples of \"{}\" (Mcycles): total={:.2}; modules {modules}", kind_name(*k), mega(*w)));
     }
     out
+}
+
+/// Since the run's first sample, per kind: all its cycles, those in our executable, and those
+/// by 16-byte block of it. Said every 30 s ([`Since::lines`]): a block too light to be among
+/// the heaviest of one interval still adds up here.
+#[derive(Default)]
+pub(crate) struct Since {
+    kinds: HashMap<u16, (f64, f64)>,
+    blocks: HashMap<(u16, u64), f64>,
+}
+
+impl Since {
+    pub(crate) fn add(&mut self, samples: &[Sample], modules: &[Module], own: Option<usize>) {
+        for s in samples {
+            let w = s.cycles as f64;
+            let kind = self.kinds.entry(s.kind).or_default();
+            kind.0 += w;
+            if let Some(own) = own.filter(|&i| module_of(modules, s.rip) == Some(i)) {
+                kind.1 += w;
+                let rva = s.rip - modules[own].base;
+                *self.blocks.entry((s.kind, block_of(rva, FINE_BLOCK))).or_default() += w;
+            }
+        }
+    }
+
+    /// One line per kind with the `top` heaviest blocks of our executable.
+    pub(crate) fn lines(&self, kinds: &[String], own: &str, top: usize) -> Vec<String> {
+        let mut per: HashMap<u16, Vec<(u64, f64)>> = HashMap::new();
+        for ((k, rva), w) in &self.blocks {
+            per.entry(*k).or_default().push((*rva, *w));
+        }
+        let mut order: Vec<(u16, (f64, f64))> = self.kinds.iter().map(|(k, v)| (*k, *v)).collect();
+        order.sort_by(|a, b| b.1.0.total_cmp(&a.1.0).then(a.0.cmp(&b.0)));
+        order
+            .into_iter()
+            .map(|(k, (total, in_own))| {
+                let mut blocks = per.remove(&k).unwrap_or_default();
+                blocks.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+                let blocks = blocks
+                    .iter()
+                    .take(top)
+                    .map(|(rva, w)| format!("{rva:#x}={:.2}", mega(*w)))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!(
+                    "cpu samples since the start of \"{}\" (Mcycles): total={:.2}; {}={:.2}; blocks {blocks}",
+                    kinds.get(usize::from(k)).map_or("?", String::as_str),
+                    mega(total),
+                    own.replace(' ', "_"),
+                    mega(in_own)
+                )
+            })
+            .collect()
+    }
 }
 
 /// The once-said line about our executable, for matching the symbols made with it.
@@ -308,20 +374,33 @@ mod tests {
             "{}",
             lines[0]
         );
-        assert!(lines[1].starts_with("cpu samples: vodka.exe 22.5% of all, its busiest 64-byte blocks"), "{}", lines[1]);
-        assert!(lines[1].ends_with(": 0x1200 22.50% larp-list-#"), "{}", lines[1]);
-        assert!(lines[2].contains("the title's larp-image-0123456789abcdef.dll 15.0% of all, its busiest 64-byte blocks: 0x5000 15.00% unnamed"));
-        assert!(lines[3].contains("the driver's amdxc64.dll 10.0% of all") && lines[3].ends_with(": 0x100 10.00% larp-list-#"));
         assert_eq!(
-            lines[4],
-            "cpu samples of \"unnamed (title, driver)\" (Mcycles): total=14.00; modules ntdll.dll[syscall]=10.00 \
-             larp-image-0123456789abcdef.dll=3.00 (unmapped)=0.50 vodka.exe=0.50; own blocks 0x1230=0.50"
+            lines[1],
+            "cpu samples: busy code by thread kind (samples in a system call left out, the rest rescaled): \
+             unnamed (title, driver) (29% of its samples): larp-image-0123456789abcdef.dll 75%, (unmapped) 12%, vodka.exe 12%; \
+             larp-list-# (100% of its samples): vodka.exe 67%, amdxc64.dll 33%"
         );
+        assert!(lines[2].starts_with("cpu samples: vodka.exe 22.5% of all, its busiest 64-byte blocks"), "{}", lines[2]);
+        assert!(lines[2].ends_with(": 0x1200 22.50% larp-list-#"), "{}", lines[2]);
+        assert!(lines[3].contains("the title's larp-image-0123456789abcdef.dll 15.0% of all, its busiest 64-byte blocks: 0x5000 15.00% unnamed"));
+        assert!(lines[4].contains("the driver's amdxc64.dll 10.0% of all") && lines[4].ends_with(": 0x100 10.00% larp-list-#"));
         assert_eq!(
             lines[5],
-            "cpu samples of \"larp-list-#\" (Mcycles): total=6.00; modules vodka.exe=4.00 amdxc64.dll=2.00; own blocks 0x1230=4.00"
+            "cpu samples of \"unnamed (title, driver)\" (Mcycles): total=14.00; modules ntdll.dll[syscall]=10.00 \
+             larp-image-0123456789abcdef.dll=3.00 (unmapped)=0.50 vodka.exe=0.50"
         );
-        assert_eq!(lines.len(), 6);
+        assert_eq!(lines[6], "cpu samples of \"larp-list-#\" (Mcycles): total=6.00; modules vodka.exe=4.00 amdxc64.dll=2.00");
+        assert_eq!(lines.len(), 7);
+        let mut since = Since::default();
+        since.add(&samples, &m, own);
+        since.add(&samples[..1], &m, own);
+        assert_eq!(
+            since.lines(&kinds, "vodka.exe", 1),
+            [
+                "cpu samples since the start of \"unnamed (title, driver)\" (Mcycles): total=14.00; vodka.exe=0.50; blocks 0x1230=0.50",
+                "cpu samples since the start of \"larp-list-#\" (Mcycles): total=9.00; vodka.exe=7.00; blocks 0x1230=7.00",
+            ]
+        );
     }
 
     #[test]
@@ -329,7 +408,7 @@ mod tests {
         let m = modules();
         let cx = Context { kinds: &[], modules: &m, own: Some(0), wall_s: 5.0, threads: 0, dropped: 7, busy_s: 0.0, held_s: 0.0 };
         let lines = lines(&[], &cx);
-        assert_eq!(lines.len(), 1);
+        assert_eq!(lines.len(), 2);
         assert!(lines[0].contains("0 samples of 0 threads, 0 Mcycles (7 more not kept: buffer full)"), "{}", lines[0]);
     }
 
