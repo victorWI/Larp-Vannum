@@ -171,6 +171,16 @@ pub const SWITCHES: &[Switch] = &[
         live: false,
     },
     Switch {
+        // `crate::host` `PreludeUploads`: the same copies, recorded on the graphics queue in the
+        // submission's own call instead of on the copy queue the submission then waits for.
+        key: "LARP_PRELUDE_UPLOADS",
+        label: "Uploads in the frame's lists",
+        about: "Small updates go with the frame's own work, not on a second queue the card waits for. Same picture. Test it.",
+        choices: ON_OFF,
+        unset: "0",
+        live: false,
+    },
+    Switch {
         key: "LARP_THIN_STREAM_YIELD",
         label: "Calmer streaming",
         about: "Smoother when driving fast, for a few percent less fps.",

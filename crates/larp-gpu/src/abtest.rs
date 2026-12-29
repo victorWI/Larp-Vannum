@@ -296,6 +296,7 @@ pub(crate) fn report() {
             jitter_ms = %format!("{:.2}", s.jitter_ms),
             frame_overlap = crate::overlap::on(),
             copy_wait_on_cpu = crate::copywait::on(),
+            prelude_uploads = crate::host::prelude_uploads_on(),
             // Builds ran in it: its frames are not like the others' (`scripts/ab_report.py`).
             building = crate::tuning::last_report_building(),
             "{test}: the frames of this report ran with"
@@ -323,6 +324,7 @@ pub(crate) fn report() {
             card_budget_mb,
             frame_overlap = crate::overlap::on(),
             copy_wait_on_cpu = crate::copywait::on(),
+            prelude_uploads = crate::host::prelude_uploads_on(),
             "a/b test (LARP_AB_TEST): the frames of this report ran with"
         ),
     }

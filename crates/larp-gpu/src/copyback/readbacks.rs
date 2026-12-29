@@ -569,6 +569,7 @@ pub(super) fn recorded(last: &HostList, copies: Vec<Copy>, frame: u64) {
         } else {
             add(COPIES, 1);
             add(COPY_BYTES, c.bytes());
+            crate::cardzones::volume(crate::cardzones::Volume::BackObjects, 1, c.bytes());
             c.rb.sent.fetch_add(1, Relaxed);
             c.rb.in_air.lock().unwrap_or_else(|e| e.into_inner()).push_back(frame);
         }

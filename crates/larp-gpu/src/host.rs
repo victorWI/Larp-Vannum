@@ -677,7 +677,9 @@ fn prelude_uploads_mode() -> PreludeUploads {
     if crate::vendor::selected() { *MODE.get_or_init(resolve) } else { resolve() }
 }
 
-fn prelude_uploads_on() -> bool {
+/// Whether uploads may go in a submission's own call (`LARP_PRELUDE_UPLOADS`), also for the
+/// a/b report's line (`crate::abtest`).
+pub(crate) fn prelude_uploads_on() -> bool {
     prelude_uploads_mode() != PreludeUploads::Off
 }
 
@@ -13590,6 +13592,11 @@ impl Host {
                     batch.record(list7.expect("barrier interface for fed snapshots"));
                 }
                 PreludeWork::Fills(fills) => {
+                    crate::cardzones::volume(
+                        if title.is_none() { crate::cardzones::Volume::PreludeFills } else { crate::cardzones::Volume::FoldedFills },
+                        fills.len() as u64,
+                        fills.iter().map(|fill| fill.4).sum(),
+                    );
                     // Adjacent fills use separate scratch allocations. Order
                     // their sources once and transition each scratch buffer
                     // once, after all its copies.
@@ -19243,6 +19250,10 @@ impl HostList {
             requested
         };
         let copied = record_twin_copy(&self.list, depth, twin, sub, colour);
+        if copied {
+            let what = if colour { crate::cardzones::Volume::PairsIn } else { crate::cardzones::Volume::PairsOut };
+            crate::cardzones::volume(what, 1, 0);
+        }
         self.own_use(&twin.colour, UNORDERED_ACCESS);
         if copied
             && let Some(entry) = known
@@ -19312,6 +19323,7 @@ impl HostList {
             crate::barriers::record_textures(&self.list, &[write]);
             self.own_use(plane, PIXEL_SHADER_RESOURCE);
             record_plane_pass(range, &self.list, &depth.texture, &plane.texture);
+            crate::cardzones::volume(crate::cardzones::Volume::PairPlanes, 1, 0);
             self.own_use(plane, UNORDERED_ACCESS);
             crate::barriers::record_textures(&self.list, &[back]);
         });
@@ -22874,6 +22886,7 @@ impl Host {
                 }
             }
             if drawn {
+                crate::cardzones::volume(crate::cardzones::Volume::PresentPlanes, over.len() as u64, 0);
                 to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 for plane in &over {
                     crate::planes::record(self, list, &back, size, format, &plane.0.texture, plane.1, crate::planes::Layer::Overlay);
@@ -22893,6 +22906,7 @@ impl Host {
             // This presenter always submits the list below before another
             // present can use the panel. Frame generation can still cancel.
             let overlay = if crate::overlay::shown() {
+                crate::cardzones::volume(crate::cardzones::Volume::PresentPanel, 1, 0);
                 if state != D3D12_RESOURCE_STATE_RENDER_TARGET {
                     to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 }
