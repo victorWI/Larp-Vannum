@@ -95,6 +95,7 @@ pub(crate) fn on() -> bool {
 }
 
 mod adapt;
+mod meter;
 mod trace;
 use trace::RecordingTrace;
 
@@ -2432,6 +2433,9 @@ pub(crate) struct Recording {
     /// it from the queued or look at its list of ours: a second submission
     /// that names it meanwhile waits ([`Placed::waits`]).
     placer: AtomicU64,
+    /// Its translation so far as keys, in a measuring run alone
+    /// (`crate::reuse`).
+    reuse: crate::reuse::Running,
 }
 
 #[derive(Default)]
@@ -2560,6 +2564,7 @@ impl Recording {
             appended: AtomicBool::new(false),
             chain_words: AtomicU64::new(0),
             placer: AtomicU64::new(0),
+            reuse: crate::reuse::Running::default(),
         }
     }
 
@@ -5053,11 +5058,21 @@ fn translate(list: This, stream: &[u64], recording: &Recording) -> (u64, bool) {
     let mut progress = Progress { calls: 0, skip: recording.abandoned.load(Acquire), counts: ChunkCounts::default() };
     let mut commands = commands(stream);
     let mut closed = false;
+    // A measuring run's keys and times (`crate::reuse`): nothing else.
+    let mut meter = crate::reuse::on().then(|| crate::reuse::Meter::begin(&recording.reuse));
     // SAFETY: `list` is always a non-thin back `List` owned exclusively by
     // this translator. The borrow ends with each run of calls, before a call
     // that takes the list itself and so makes its own.
-    while let Some((op, w)) = translate_run(unsafe { super::recording(list) }, &mut commands, recording, &mut progress) {
+    while let Some((op, w)) =
+        translate_run(unsafe { super::recording(list) }, &mut commands, recording, &mut progress, meter.as_mut())
+    {
+        let Some(m) = meter.as_mut() else {
+            closed |= translate_call(list, op, w, recording);
+            continue;
+        };
+        let began = crate::reuse::ticks();
         closed |= translate_call(list, op, w, recording);
+        meter::called(m, op, w, crate::reuse::ticks().wrapping_sub(began));
     }
     (progress.calls, closed)
 }
@@ -5078,6 +5093,7 @@ fn translate_run<'a>(
     commands: &mut impl Iterator<Item = (u64, &'a [u64])>,
     recording: &Recording,
     Progress { calls, skip, counts }: &mut Progress,
+    mut meter: Option<&mut crate::reuse::Meter<'_>>,
 ) -> Option<(u64, &'a [u64])> {
     for (op, w) in commands {
         *calls += 1;
@@ -5091,6 +5107,9 @@ fn translate_run<'a>(
             if back.host.is_some() && !*skip {
                 back.state.upload_block(place, size);
             }
+            if let Some(m) = meter.as_deref_mut() {
+                m.unique(op);
+            }
             continue;
         }
         if *skip && op != CLOSE && op != RESET {
@@ -5101,6 +5120,7 @@ fn translate_run<'a>(
             continue;
         }
         let n = w.first().map_or(0, |&n| n as usize);
+        let began = meter.is_some().then(crate::reuse::ticks);
         match op {
             plain_op::SET_PIPELINE => {
                 let _zone = larp_tracy::zone_fine!("list: set pipeline");
@@ -5297,6 +5317,10 @@ fn translate_run<'a>(
                 super::with_back_state(back, |host, s| s.set_targets(host, &handles[..count], depth));
             }
             _ => return Some((op, w)),
+        }
+        if let (Some(m), Some(began)) = (meter.as_deref_mut(), began) {
+            let dt = crate::reuse::ticks().wrapping_sub(began);
+            meter::ran(m, op, w, back.state.view_heap(), dt);
         }
     }
     None
