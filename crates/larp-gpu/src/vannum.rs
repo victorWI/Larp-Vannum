@@ -162,6 +162,15 @@ pub const SWITCHES: &[Switch] = &[
         live: false,
     },
     Switch {
+        // As `crate::copywait::SWITCH`.
+        key: "LARP_COPY_WAIT_ON_CPU",
+        label: "Copy waits on the processor",
+        about: "While the card is busy, the processor waits for uploads so the card doesn't. A test: compare fps.",
+        choices: ON_OFF,
+        unset: "0",
+        live: false,
+    },
+    Switch {
         key: "LARP_THIN_STREAM_YIELD",
         label: "Calmer streaming",
         about: "Smoother when driving fast, for a few percent less fps.",
@@ -366,6 +375,7 @@ mod vannum_switch_tests {
         assert_eq!(text_for(&SWITCHES[0], "7"), "7");
         assert_eq!(text_for(&SWITCHES[0], ""), "automatic");
         assert!(SWITCHES.iter().any(|s| s.key == crate::tuning::SWITCH && s.live));
+        assert!(SWITCHES.iter().any(|s| s.key == crate::copywait::SWITCH && !s.live));
     }
 
     #[test]
