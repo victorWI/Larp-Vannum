@@ -42,6 +42,16 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
+        // The link map, `vodka.map` beside vodka.exe: it names the addresses the processor
+        // samples of a measuring run give (`LARP_CPU_SAMPLES`, scripts/cpu_samples.py), and
+        // the release publishes it in vodka-symbols.zip. Writing it changes nothing linked.
+        // OUT_DIR is <target>/<triple>/<profile>/build/larp-<hash>/out. Release links only:
+        // a test build links vodka.exe and the test harness at once, into the same map.
+        let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
+        let release = std::env::var("PROFILE").as_deref() == Ok("release");
+        if let Some(profile) = out.ancestors().nth(3).filter(|_| release) {
+            println!("cargo:rustc-link-arg-bins=/MAP:{}", profile.join("vodka.map").display());
+        }
     }
     replacements();
     build_id();

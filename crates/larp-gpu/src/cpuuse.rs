@@ -25,7 +25,7 @@ struct Seen {
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 
 /// A thread's name with its numbers taken out, so the members of a pool add up.
-fn group_of(name: &str) -> String {
+pub(crate) fn group_of(name: &str) -> String {
     if name.is_empty() {
         return "unnamed (title, driver)".to_owned();
     }
@@ -49,14 +49,14 @@ fn ticks(t: FILETIME) -> u64 {
     (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)
 }
 
-/// Every thread of this process: id and processor time (user + kernel, 100 ns).
-fn threads() -> Vec<(u32, u64)> {
-    let mut out = Vec::new();
+/// Calls `each` with the id of every thread of this process (a Toolhelp snapshot: a few
+/// milliseconds for every thread on the system).
+pub(crate) fn each_thread(mut each: impl FnMut(u32)) {
     // SAFETY: a snapshot handle opened and closed here; entries are plain data.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
         if snap == INVALID_HANDLE_VALUE || snap.is_null() {
-            return out;
+            return;
         }
         let me = GetCurrentProcessId();
         let mut entry: THREADENTRY32 = std::mem::zeroed();
@@ -64,20 +64,31 @@ fn threads() -> Vec<(u32, u64)> {
         let mut more = Thread32First(snap, &mut entry) != 0;
         while more {
             if entry.th32OwnerProcessID == me {
-                let handle = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, entry.th32ThreadID);
-                if !handle.is_null() {
-                    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
-                    let (mut a, mut b, mut kernel, mut user) = (zero, zero, zero, zero);
-                    if GetThreadTimes(handle, &mut a, &mut b, &mut kernel, &mut user) != 0 {
-                        out.push((entry.th32ThreadID, ticks(kernel) + ticks(user)));
-                    }
-                    CloseHandle(handle);
-                }
+                each(entry.th32ThreadID);
             }
             more = Thread32Next(snap, &mut entry) != 0;
         }
         CloseHandle(snap);
     }
+}
+
+/// Every thread of this process: id and processor time (user + kernel, 100 ns).
+fn threads() -> Vec<(u32, u64)> {
+    let mut out = Vec::new();
+    each_thread(|id| {
+        // SAFETY: a handle opened and closed here; the times are plain data.
+        unsafe {
+            let handle = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, id);
+            if !handle.is_null() {
+                let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+                let (mut a, mut b, mut kernel, mut user) = (zero, zero, zero, zero);
+                if GetThreadTimes(handle, &mut a, &mut b, &mut kernel, &mut user) != 0 {
+                    out.push((id, ticks(kernel) + ticks(user)));
+                }
+                CloseHandle(handle);
+            }
+        }
+    });
     out
 }
 
@@ -88,6 +99,7 @@ pub(crate) fn line() {
     if !crate::cardzones::times() {
         return;
     }
+    crate::cpusamples::start();
     STARTED.call_once(|| {
         let _ = std::thread::Builder::new().name("vannum-cpu-use".into()).spawn(|| loop {
             report();

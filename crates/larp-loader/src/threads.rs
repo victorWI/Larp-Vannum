@@ -82,6 +82,17 @@ unsafe extern "C" {
 /// Set once the process is ending: no more thread notices.
 static EXITING: AtomicBool = AtomicBool::new(false);
 
+/// Called at exit before the other threads are ended ([`before_threads_end`]).
+static BEFORE_END: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Has `stop` called at process exit, before every other thread is ended: for a thread that
+/// stops other threads for a moment (the processor sampler, `larp_gpu::stop_cpu_samples`) and
+/// must not be ended while one is stopped. `stop` must not log, lock or allocate, and must
+/// return within milliseconds.
+pub fn before_threads_end(stop: fn()) {
+    let _ = BEFORE_END.set(stop);
+}
+
 /// How long title images may take to detach before the process ends anyway
 /// (a thread ended while holding a lock their detach code wants).
 const DETACH_DEADLINE: Duration = Duration::from_secs(5);
@@ -107,6 +118,9 @@ extern "C" fn detach_all() {
         "process exit: ending other threads, detaching title images"
     );
     EXITING.store(true, Ordering::SeqCst);
+    if let Some(stop) = BEFORE_END.get() {
+        stop();
+    }
     // As on Windows, a lock a thread held when it ended stays taken; detach
     // code that waits for one would hang the exit. The watchdog runs before
     // the other threads end: a thread that ends can hold the heap lock or
