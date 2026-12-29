@@ -63,6 +63,23 @@ $icon = Join-Path $repo 'launcher\src-tauri\icons\icon.ico'
 if ($LASTEXITCODE -ne 0) { throw "makensis ended with $LASTEXITCODE" }
 Remove-Item -LiteralPath $list
 
+# The names of vodka.exe's addresses (LARP_CPU_SAMPLES, scripts/cpu_samples.py): the link map and
+# the PDB of this very build, a release asset of their own so the download stays as it was.
+$built = Join-Path $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' }) 'x86_64-pc-windows-msvc\release'
+$map = Join-Path $built 'vodka.map'
+if (-not (Test-Path -LiteralPath $map)) { throw "No link map at $map (apps/larp/build.rs links vodka.exe with /MAP)." }
+$exeBytes = [IO.File]::ReadAllBytes((Join-Path $stage 'vodka.exe'))
+$stamp = '{0:x8}' -f [BitConverter]::ToUInt32($exeBytes, [BitConverter]::ToInt32($exeBytes, 0x3c) + 8)
+$mapStamp = (Select-String -LiteralPath $map -Pattern '^\s*Timestamp is ([0-9a-f]{8})' | Select-Object -First 1).Matches.Groups[1].Value
+if ($mapStamp -ne $stamp) { Write-Warning "The link map's timestamp ($mapStamp) is not the packed vodka.exe's ($stamp): an old map?" }
+$symbolFiles = @($map)
+$pdb = Join-Path $built 'vodka.pdb'
+if (Test-Path -LiteralPath $pdb) { $symbolFiles += $pdb } else { Write-Warning "No vodka.pdb at ${pdb}: vodka-symbols.zip holds the map only." }
+$symbols = Join-Path $dist 'vodka-symbols.zip'
+if (Test-Path -LiteralPath $symbols) { Remove-Item -LiteralPath $symbols -Force }
+Compress-Archive -LiteralPath $symbolFiles -DestinationPath $symbols
+Write-Host "Packed $symbols ($([math]::Round((Get-Item $symbols).Length / 1MB, 1)) MB, vodka.exe timestamp $stamp)"
+
 $zip = Join-Path $dist 'larp-vannum-win64.zip'
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 Compress-Archive -LiteralPath $stage -DestinationPath $zip

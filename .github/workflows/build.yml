@@ -213,6 +213,7 @@ jobs:
             dist/Vannum-Setup.exe
             dist/larp-vannum-win64.zip
             dist/larp-vannum-SHA256.txt
+            dist/vodka-symbols.zip
             dist/profile-fingerprint.txt
             VANNUM_VERSION
             VANNUM_CHANNEL
@@ -254,7 +255,7 @@ jobs:
           if [ "$channel" = beta ]; then beta="--prerelease"; fi
           gh release create "v$version" --target "$GITHUB_SHA" --title "Vannum $version${channel:+ $channel}" $beta \
             --notes-file package/RELEASE-NOTES.md \
-            dist/Vannum-Setup.exe dist/larp-vannum-win64.zip dist/larp-vannum-SHA256.txt
+            dist/Vannum-Setup.exe dist/larp-vannum-win64.zip dist/larp-vannum-SHA256.txt dist/vodka-symbols.zip
 
   # scripts/PGO.md: an instrumented build is a pre-release of its own, v<version>-profile, never
   # the latest and never in place of a release. Another of the same version replaces it.
