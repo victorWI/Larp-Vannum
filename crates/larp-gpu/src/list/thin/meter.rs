@@ -46,25 +46,39 @@ pub(super) fn ran(m: &mut Meter<'_>, op: u64, w: &[u64], view_heap: usize, dt: u
             m.vertex_buffers(start, count, views);
         }
         INDEX_BUFFER => m.index_buffer(if n == 0 { &[] } else { w.get(1..).unwrap_or(&[]) }),
-        TARGETS => m.fixed(0, w),
-        VIEWPORTS => m.fixed(1, w),
-        SCISSORS => m.fixed(2, w),
-        plain_op::TOPOLOGY => m.fixed(3, w),
-        plain_op::STENCIL_REF => m.fixed(4, w),
-        BLEND_FACTOR => m.fixed(5, w),
-        plain_op::DEPTH_BOUNDS => m.fixed(6, w),
-        plain_op::QUAD_MASK => m.fixed(7, w),
+        TARGETS => {
+            // By shape, without the targets' resources (the back buffer
+            // turns over every frame): each record's second word.
+            let mut words = [0u64; 3 + 9 * RECORD];
+            let len = w.len().min(words.len());
+            words[..len].copy_from_slice(&w[..len]);
+            let shape = &mut words[..len];
+            for record in shape.get_mut(3..).unwrap_or(&mut []).chunks_mut(RECORD) {
+                if let Some(resource) = record.get_mut(1) {
+                    *resource = 0;
+                }
+            }
+            m.fixed(0, w, shape);
+        }
+        VIEWPORTS => m.fixed(1, w, w),
+        SCISSORS => m.fixed(2, w, w),
+        plain_op::TOPOLOGY => m.fixed(3, w, w),
+        plain_op::STENCIL_REF => m.fixed(4, w, w),
+        BLEND_FACTOR => m.fixed(5, w, w),
+        plain_op::DEPTH_BOUNDS => m.fixed(6, w, w),
+        plain_op::QUAD_MASK => m.fixed(7, w, w),
         HEAPS => m.heaps(w.get(1..).unwrap_or(&[])),
-        plain_op::DRAW | plain_op::DISPATCH_MESH | plain_op::DISPATCH_MESH_X => drawn = Some((true, false, false)),
-        plain_op::DRAW_INDEXED => drawn = Some((true, false, true)),
-        plain_op::DISPATCH | plain_op::DISPATCH_X => drawn = Some((false, true, false)),
-        // (Graphics or compute by its signature: keyed by both.)
-        plain_op::EXECUTE_INDIRECT => drawn = Some((true, true, false)),
+        plain_op::DRAW | plain_op::DISPATCH_MESH | plain_op::DISPATCH_MESH_X => drawn = Some((Some(false), false, w)),
+        plain_op::DRAW_INDEXED => drawn = Some((Some(false), true, w)),
+        plain_op::DISPATCH | plain_op::DISPATCH_X => drawn = Some((Some(true), false, w)),
+        // Of the kind its pipeline's slots say; by shape without the
+        // argument and count buffers (signature and most calls alone).
+        plain_op::EXECUTE_INDIRECT => drawn = Some((None, false, w.get(..2).unwrap_or(w))),
         _ => {}
     }
     m.own(crate::reuse::ticks().wrapping_sub(measured));
     match drawn {
-        Some((graphics, compute, indexed)) => m.drawn(op, w, graphics, compute, indexed, dt),
+        Some((kind, indexed, shape)) => m.drawn(op, w, shape, kind, indexed, dt),
         None => m.state_took(dt),
     }
 }

@@ -562,6 +562,8 @@ impl Front {
             self.words = take_word_buf();
         }
         let recording = Arc::new(Recording::new(kind));
+        // (Its title frame, for a measuring run's keys: `crate::reuse`.)
+        recording.reuse.stamp();
         self.recording = Some(recording);
         self.unrecorded.clear();
         self.has_work = false;

@@ -105,34 +105,56 @@
 //! translators' time, 20–30 core-ms of ~130 a frame. The frame gains only
 //! where a submission waits for translation, so a few per cent, not a
 //! multiple. The cross-frame view store alone is about a millisecond. The
-//! report below gives the bound: the tables' lists' ms times the share of
-//! draws by shape seen in the frames before.
+//! report gives the bound with the key such a cache would use: the time of
+//! the tables' lists that falls to tables whose bytes (or views' bytes)
+//! were met in the frames before ("a cache of the tables' lists kept across
+//! frames could save at most …").
 //!
-//! **Reading the report.** "Seen in the 2 frames before": the key was last
-//! met in one of the two frames before this one (what a cache kept across
-//! frames could hit). "Earlier in this frame": met already in this frame
-//! (what a cache within a frame would hit, if the host list's own caches do
-//! not already). The time shares are of the draws' own time with the state
-//! calls before each, and of the lists' whole translation. Keys hold
-//! addresses of title objects (pipelines, resources in records): an object
-//! released and another made at its address counts as the same, so the
-//! shares are upper bounds.
+//! **Reading the report.** A key is counted in the title frame its list was
+//! begun in (not the frame when a thread of ours got to it). "Seen in the 2
+//! frames before": the key was last met in one of the two title frames
+//! before (what a cache kept across frames could hit). "Earlier in this
+//! frame": met already in this frame (what a cache within a frame would
+//! hit, where the host list's own caches do not already). The time shares
+//! are of the draws' own time with the state calls before each, of the
+//! lists' whole translation, and for tables of the tables' lists' time of
+//! the draws they were bound for, shared out by how many of a draw's
+//! tables were met before; all without this measurement's own time.
+//!
+//! What the shares are, exactly: the share of keys met before, where a key
+//! holds what is listed for it below and nothing else. They lean high where
+//! a key leaves out what a translation reads: addresses of title objects
+//! (pipelines, resources in records) stand for the objects, so one released
+//! and another made at its address counts as the same; a draw's root slots
+//! are those the title set while its pipeline was bound, in any list so far
+//! (a slot the pipeline reads but only inherits from another pipeline's
+//! setting is left out); by shape, all that is left out on purpose. They
+//! lean low where a key holds what a cache need not: a pipeline's slots
+//! learned later change its keys once; as recorded and with tables by
+//! bytes, the targets' resources (the back buffer turns over every frame).
 //!
 //! **What is measured** (with the card's time asked for, `LARP_CARD_TIMES`,
-//! and nothing otherwise but one test per translated chunk and per bind):
-//! per draw and dispatch, three keys of what its translation reads, each
-//! looked for among the keys of this frame and of the two before:
+//! and nothing otherwise but one test per translated chunk and per bind, and
+//! a branch on a local per call): per draw and dispatch, three keys of what
+//! its translation reads, each looked for among the keys of its frame and of
+//! the two before. All hold the call and its arguments, the pipeline, the
+//! heaps, the root slots of the pipeline's kind its pipeline is known to
+//! take (above), and for draws the fixed state and vertex buffers (and the
+//! index buffer of an indexed draw):
 //! *as recorded* (every word as the stream has it, tables by handle),
 //! *with tables by bytes* (tables by their layout and records' bytes), and
 //! *by shape* (tables by the bytes of their shader and unordered views,
 //! constant buffer views left out; root view addresses, root constants'
-//! values and vertex and index buffer addresses left out: what a cache
-//! that patched those would be keyed on). The time of the draw and of the
-//! state calls before it is counted by the class of its key. Per table bind,
-//! its bytes' keys; per title list, its whole stream as recorded and by
-//! shape. And where the translators' time goes: state calls, draws (of
-//! them `bind`, of that the tables' lists, inputs and targets) and the
-//! calls made on the list itself (barriers, copies, clears, reset, close).
+//! values, vertex and index buffer addresses, indirect argument and count
+//! buffers and the targets' resources left out: what a cache that patched
+//! those would be keyed on). The time of the draw and of the state calls
+//! before it is counted by the class of its key. Per table bind, its bytes'
+//! keys (a table of more than 4096 records, or one nothing describes, is
+//! counted as unkeyed and keyed by its handle); per title list, its whole
+//! stream as recorded and by shape. And where the translators' time goes:
+//! state calls, draws (of them `bind`, of that the tables' lists, inputs and
+//! targets) and the calls made on the list itself (barriers, copies, clears,
+//! reset, close).
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -200,7 +222,7 @@ pub(crate) enum Phase {
 const PHASES: usize = 8;
 
 static PHASE_TICKS: [AtomicU64; PHASES] = [const { AtomicU64::new(0) }; PHASES];
-/// Chunks translated, and of them on our threads.
+/// Chunks translated, measured.
 static CHUNKS: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
@@ -278,38 +300,42 @@ const DWORDS: usize = 64;
 #[derive(Clone, Copy, Default)]
 struct Terms([u64; 3]);
 
-/// A kind's root slots (graphics or compute): each slot's terms, and their
-/// xor.
+/// A kind's root slots (graphics or compute): each slot's terms.
+#[derive(Default)]
 struct Roots {
     slots: [Terms; SLOTS],
-    all: Terms,
-    /// Root constants as written, and how many of each slot's were.
-    dwords: Box<[[u32; DWORDS]; SLOTS]>,
+    /// Root constants as written (made at the first write), and how many of
+    /// each slot's were.
+    dwords: Vec<[u32; DWORDS]>,
     written: [u8; SLOTS],
 }
 
-impl Default for Roots {
-    fn default() -> Self {
-        Roots {
-            slots: [Terms::default(); SLOTS],
-            all: Terms::default(),
-            dwords: Box::new([[0; DWORDS]; SLOTS]),
-            written: [0; SLOTS],
-        }
-    }
+/// The slot of root parameter `slot`.
+fn slot_of(slot: u32) -> usize {
+    (slot as usize).min(SLOTS - 1)
 }
 
 impl Roots {
     fn clear(&mut self) {
         self.slots = [Terms::default(); SLOTS];
-        self.all = Terms::default();
         self.written = [0; SLOTS];
+    }
+
+    /// Key `v` of the slots in `mask`.
+    fn key(&self, v: usize, mut mask: u32) -> u64 {
+        let mut key = 0;
+        while mask != 0 {
+            let s = mask.trailing_zeros() as usize;
+            key ^= self.slots[s].0[v];
+            mask &= mask - 1;
+        }
+        key
     }
 
     /// Slot `slot` holds what `terms` say (a table or a root view: no
     /// constants).
     fn set(&mut self, slot: u32, terms: [u64; 3]) {
-        let s = (slot as usize).min(SLOTS - 1);
+        let s = slot_of(slot);
         self.put(s, terms);
         if s as u32 == slot {
             self.written[s] = 0;
@@ -319,9 +345,7 @@ impl Roots {
     fn put(&mut self, s: usize, terms: [u64; 3]) {
         let tag = (s as u64 + 1) << 56;
         for (k, &t) in terms.iter().enumerate() {
-            let term = fmix(t ^ tag ^ (k as u64) << 48);
-            self.all.0[k] ^= self.slots[s].0[k] ^ term;
-            self.slots[s].0[k] = term;
+            self.slots[s].0[k] = fmix(t ^ tag ^ (k as u64) << 48);
         }
     }
 
@@ -331,11 +355,14 @@ impl Roots {
         let end = offset as usize + values.len();
         if s >= SLOTS || end > DWORDS {
             // Past what is kept: the slot's term chains the write.
-            let s = s.min(SLOTS - 1);
+            let s = slot_of(slot);
             let h = values.iter().fold(mix(mix(self.slots[s].0[0], 3), u64::from(offset)), |h, &v| mix(h, u64::from(v)));
             let shape = mix(mix(self.slots[s].0[2], u64::from(offset)), values.len() as u64);
             self.put(s, [h, h, shape]);
             return;
+        }
+        if self.dwords.is_empty() {
+            self.dwords = vec![[0; DWORDS]; SLOTS];
         }
         let written = usize::from(self.written[s]);
         let d = &mut self.dwords[s];
@@ -350,25 +377,36 @@ impl Roots {
     }
 }
 
+/// A slot that holds no table read now ([`Keys::tables`]).
+const NO_TABLE: [u8; 2] = [u8::MAX; 2];
+
 /// A title list's translation so far, as keys ([`Meter`]): kept with its
 /// recording between chunks.
 #[derive(Default)]
 pub(crate) struct Keys {
     whole_exact: u64,
     whole_shape: u64,
-    /// Ticks of its translation so far.
+    /// Ticks of its translation so far, without this measurement's own.
     list_ticks: u64,
     pipeline: u64,
+    /// The root slots of each kind the pipeline is known to take ([`MASKS`]),
+    /// and those set since it was bound.
+    pipeline_mask: [u32; 2],
+    set_since: [u32; 2],
     heaps: u64,
     roots: [Roots; 2],
+    /// Per kind and slot, what the table there was by its keys (bytes,
+    /// views' bytes: a [`Class`]), or [`NO_TABLE`].
+    tables: [[[u8; 2]; SLOTS]; 2],
     /// Vertex buffer slots' terms, and their xor.
     vertex_slots: [Terms; SLOTS],
     vertex: Terms,
     index: Terms,
     /// Targets, viewports, scissors, topology, stencil reference, blend
-    /// factor, depth bounds, quad mask: each category's hash, and their xor.
-    fixed: [u64; 8],
-    fixed_all: u64,
+    /// factor, depth bounds, quad mask: each category's hash as recorded and
+    /// by shape, and their xor.
+    fixed: [[u64; 2]; 8],
+    fixed_all: [u64; 2],
     /// Ticks of state calls since the last draw or dispatch.
     pending: u64,
     /// The tables of the last fills: handle, layout and bytes' hashes. A
@@ -383,23 +421,55 @@ const RECENT: usize = 32;
 
 impl Keys {
     /// What a reset leaves: nothing but the constants' storage, and the
-    /// time counted towards the list after the close before it.
+    /// time counted towards the list after the close before it. Nothing is
+    /// made or freed.
     fn reset(&mut self) {
-        let roots = std::mem::take(&mut self.roots);
-        *self = Keys { roots, list_ticks: self.list_ticks, ..Keys::default() };
-        for r in &mut self.roots {
+        let mut roots = std::mem::take(&mut self.roots);
+        for r in &mut roots {
             r.clear();
+        }
+        *self = Keys { roots, list_ticks: self.list_ticks, tables: [[NO_TABLE; SLOTS]; 2], ..Keys::default() };
+    }
+}
+
+/// A recording's [`Keys`], made at its first measured chunk, and the title
+/// frame it was begun in.
+#[derive(Default)]
+pub(crate) struct Running {
+    keys: Mutex<Option<Box<Keys>>>,
+    frame: AtomicU64,
+}
+
+/// Keys given back by recordings gone, for the next ones.
+static SPARE: Mutex<Vec<Box<Keys>>> = Mutex::new(Vec::new());
+const SPARE_MOST: usize = 256;
+
+impl Running {
+    /// The recording is begun now, by the title: its keys are counted in
+    /// this frame. Nothing where nothing is measured.
+    #[inline]
+    pub(crate) fn stamp(&self) {
+        if on() {
+            self.frame.store(crate::frame::current() + 1, Relaxed);
         }
     }
 }
 
-/// A recording's [`Keys`], made at its first measured chunk.
-#[derive(Default)]
-pub(crate) struct Running(Mutex<Option<Box<Keys>>>);
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(keys) = self.keys.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
+            let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+            if spare.len() < SPARE_MOST {
+                spare.push(keys);
+            }
+        }
+    }
+}
 
 /// What a key was by the keys seen: new, seen earlier in this frame, or
 /// last seen in one of the two frames before.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 enum Class {
     New = 0,
     Same = 1,
@@ -421,24 +491,32 @@ enum Domain {
 const DOMAINS: usize = 7;
 
 /// By domain: keys, of them same frame and frames before; their ticks, of
-/// them same frame and frames before.
+/// them same frame and frames before (for tables: the tables' lists' ticks
+/// of the draws they were bound for, shared out by their tables' keys).
 static COUNTS: [[AtomicU64; 6]; DOMAINS] = [const { [const { AtomicU64::new(0) }; 6] }; DOMAINS];
 /// Times a part of the key maps was emptied because it was full of keys
 /// of the last frames (the shares are then low).
 static FORGOT: AtomicU64 = AtomicU64::new(0);
+/// Table binds keyed by handle alone: nothing describes the table, it lies
+/// outside the view heap, or it has more records than are hashed.
+static UNKEYED: AtomicU64 = AtomicU64::new(0);
 
 const SHARDS: usize = 64;
 /// A part forgets keys older than the two frames before once it holds this
 /// many; if most are newer it is emptied.
 const SHARD_MOST: usize = 8192;
-type Seen = Mutex<crate::host::FastMap<u64, u64>>;
-static SEEN: std::sync::LazyLock<[Seen; SHARDS]> =
-    std::sync::LazyLock::new(|| std::array::from_fn(|_| Mutex::new(Default::default())));
+/// A part of the key maps, on a cache line of its own.
+#[repr(align(128))]
+#[derive(Default)]
+struct Shard<T>(Mutex<T>);
+static SEEN: std::sync::LazyLock<[Shard<crate::host::FastMap<u64, u64>>; SHARDS]> =
+    std::sync::LazyLock::new(|| std::array::from_fn(|_| Shard::default()));
 
-/// `key` of `domain` met in frame `frame`: what it was ([`Class`]).
+/// `key` of `domain` met in title frame `frame`: what it was ([`Class`]).
+/// A thread behind another never takes a key's frame back.
 fn look(domain: Domain, key: u64, frame: u64) -> Class {
     let key = fmix(key ^ (domain as u64 + 1).wrapping_mul(0xA24B_AED4_963E_E407));
-    let mut seen = SEEN[(key >> 58) as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
+    let mut seen = SEEN[(key >> 58) as usize % SHARDS].0.lock().unwrap_or_else(|e| e.into_inner());
     if seen.len() >= SHARD_MOST {
         seen.retain(|_, at| *at + 2 >= frame);
         if seen.len() >= SHARD_MOST * 3 / 4 {
@@ -446,11 +524,24 @@ fn look(domain: Domain, key: u64, frame: u64) -> Class {
             FORGOT.fetch_add(1, Relaxed);
         }
     }
-    match seen.insert(key, frame) {
-        Some(at) if at == frame => Class::Same,
-        Some(at) if at + 2 >= frame => Class::Prev,
+    let at = seen.entry(key).or_insert(0);
+    let was = *at;
+    *at = was.max(frame);
+    match was {
+        0 => Class::New,
+        at if at >= frame => Class::Same,
+        at if at + 2 >= frame => Class::Prev,
         _ => Class::New,
     }
+}
+
+/// By title pipeline, the root slots of each kind the title has set while
+/// it was bound: those its draws are keyed by.
+static MASKS: std::sync::LazyLock<[Shard<crate::host::FastMap<u64, [u32; 2]>>; 16]> =
+    std::sync::LazyLock::new(|| std::array::from_fn(|_| Shard::default()));
+
+fn masks(pipeline: u64) -> std::sync::MutexGuard<'static, crate::host::FastMap<u64, [u32; 2]>> {
+    MASKS[(fmix(pipeline) >> 60) as usize].0.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// A chunk's measured translation: its recording's [`Keys`] (held), and
@@ -461,6 +552,8 @@ pub(crate) struct Meter<'a> {
     frame: u64,
     phases: [u64; 4],
     measure: u64,
+    /// The ticks of the tables' lists at the end of the last draw.
+    tables_seen: u64,
     counts: [[u64; 6]; DOMAINS],
 }
 
@@ -469,27 +562,36 @@ impl<'a> Meter<'a> {
     pub(crate) fn begin(running: &'a Running) -> Self {
         let _ = base();
         let began = ticks();
-        let mut keys = running.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut keys = running.keys.lock().unwrap_or_else(|e| e.into_inner());
         if keys.is_none() {
-            *keys = Some(Box::default());
+            let spare = SPARE.lock().unwrap_or_else(|e| e.into_inner()).pop();
+            *keys = Some(match spare {
+                Some(mut k) => {
+                    k.list_ticks = 0;
+                    k.reset();
+                    k
+                }
+                None => {
+                    let mut k = Box::<Keys>::default();
+                    k.reset();
+                    k
+                }
+            });
         }
         IN_TRANSLATE.set(true);
         NESTED.with(|n| n.iter().for_each(|c| c.set(0)));
-        Meter {
-            keys,
-            began,
-            frame: crate::frame::current(),
-            phases: [0; 4],
-            measure: 0,
-            counts: [[0; 6]; DOMAINS],
-        }
+        let frame = match running.frame.load(Relaxed) {
+            0 => crate::frame::current(),
+            stamped => stamped - 1,
+        };
+        Meter { keys, began, frame, phases: [0; 4], measure: 0, tables_seen: 0, counts: [[0; 6]; DOMAINS] }
     }
 
     fn keys(&mut self) -> &mut Keys {
         self.keys.get_or_insert_with(Box::default)
     }
 
-    fn count(&mut self, domain: Domain, key: u64, ticks: u64) {
+    fn count(&mut self, domain: Domain, key: u64, ticks: u64) -> Class {
         let class = look(domain, key, self.frame);
         let c = &mut self.counts[domain as usize];
         c[0] += 1;
@@ -499,6 +601,7 @@ impl<'a> Meter<'a> {
             c[k] += 1;
             c[k + 3] += ticks;
         }
+        class
     }
 
     /// A state call took `dt` ticks.
@@ -528,12 +631,39 @@ impl<'a> Meter<'a> {
         k.whole_shape = mix(k.whole_shape, op);
     }
 
+    /// The slots set while the pipeline bound now was are learned as its
+    /// own.
+    fn learn(k: &mut Keys) {
+        if k.pipeline != 0 && k.set_since != [0; 2] {
+            let mut masks = masks(k.pipeline);
+            let m = masks.entry(k.pipeline).or_default();
+            m[0] |= k.set_since[0];
+            m[1] |= k.set_since[1];
+            k.pipeline_mask = *m;
+        }
+    }
+
     pub(crate) fn pipeline(&mut self, pipeline: u64) {
-        self.keys().pipeline = pipeline;
+        let k = self.keys();
+        if k.pipeline == pipeline {
+            return;
+        }
+        Self::learn(k);
+        k.pipeline = pipeline;
+        k.set_since = [0; 2];
+        k.pipeline_mask = if pipeline == 0 { [0; 2] } else { masks(pipeline).get(&pipeline).copied().unwrap_or_default() };
     }
 
     pub(crate) fn heaps(&mut self, items: &[u64]) {
         self.keys().heaps = mix_all(7, items);
+    }
+
+    /// Root slot `slot` of a kind is set: noted for its pipeline, and what
+    /// table it held is gone.
+    fn slot_set(k: &mut Keys, compute: bool, slot: u32) {
+        let s = slot_of(slot);
+        k.set_since[usize::from(compute)] |= 1 << s;
+        k.tables[usize::from(compute)][s] = NO_TABLE;
     }
 
     /// The layout and bytes' hashes of the fill this list made last at
@@ -545,34 +675,47 @@ impl<'a> Meter<'a> {
     /// A table bound at `slot`: `handle` and the layout of its fill, and the
     /// hashes of its records' bytes (all of them, and those of its shader
     /// and unordered views alone) where they could be read; counted among
-    /// the table binds if `read` now (not a table bound again).
+    /// the table binds if `read` now (not a table bound again, which is
+    /// what it was in this list already).
     pub(crate) fn table(
         &mut self, compute: bool, slot: u32, handle: u64, layout: u64, bytes: Option<(u64, u64)>, read: bool,
     ) {
         let exact = mix(mix(1, handle), layout);
         let (all, views) = bytes.map_or((exact, exact), |(all, views)| (mix(mix(2, layout), all), mix(mix(2, layout), views)));
         let k = self.keys();
+        Self::slot_set(k, compute, slot);
         k.roots[usize::from(compute)].set(slot, [exact, all, views]);
-        if let Some((a, v)) = bytes
-            && read
-        {
-            if layout != 0 {
-                k.recent[k.next_recent % RECENT] = (handle, layout, a, v);
-                k.next_recent += 1;
+        let classes = match bytes {
+            None => {
+                UNKEYED.fetch_add(1, Relaxed);
+                NO_TABLE
             }
-            self.count(Domain::TableBytes, mix(layout, a), 0);
-            self.count(Domain::TableViews, mix(layout, v), 0);
-        }
+            Some(_) if !read => [Class::Same as u8; 2],
+            Some((a, v)) => {
+                if layout != 0 {
+                    k.recent[k.next_recent % RECENT] = (handle, layout, a, v);
+                    k.next_recent += 1;
+                }
+                let a = self.count(Domain::TableBytes, mix(layout, a), 0);
+                let v = self.count(Domain::TableViews, mix(layout, v), 0);
+                [a as u8, v as u8]
+            }
+        };
+        self.keys().tables[usize::from(compute)][slot_of(slot)] = classes;
     }
 
     /// A root view at `slot`.
     pub(crate) fn root_view(&mut self, compute: bool, slot: u32, address: u64, size: u64) {
         let exact = mix(mix(4, address), size);
-        self.keys().roots[usize::from(compute)].set(slot, [exact, exact, mix(4, size)]);
+        let k = self.keys();
+        Self::slot_set(k, compute, slot);
+        k.roots[usize::from(compute)].set(slot, [exact, exact, mix(4, size)]);
     }
 
     pub(crate) fn constants(&mut self, compute: bool, slot: u32, offset: u32, values: &[u32]) {
-        self.keys().roots[usize::from(compute)].constants(slot, offset, values);
+        let k = self.keys();
+        Self::slot_set(k, compute, slot);
+        k.roots[usize::from(compute)].constants(slot, offset, values);
     }
 
     /// Vertex buffer views from `start` (each: address, then size and
@@ -605,53 +748,102 @@ impl<'a> Meter<'a> {
 
     /// Fixed state of category `which` (0 targets, 1 viewports, 2 scissors,
     /// 3 topology, 4 stencil reference, 5 blend factor, 6 depth bounds, 7
-    /// quad mask) set to `words`.
-    pub(crate) fn fixed(&mut self, which: usize, words: &[u64]) {
+    /// quad mask) set to `words`, and by shape to `shape`.
+    pub(crate) fn fixed(&mut self, which: usize, words: &[u64], shape: &[u64]) {
         let k = self.keys();
-        let term = fmix(mix_all(which as u64 + 8, words));
-        k.fixed_all ^= k.fixed[which & 7] ^ term;
-        k.fixed[which & 7] = term;
+        let which = which & 7;
+        let terms = [fmix(mix_all(which as u64 + 8, words)), fmix(mix_all(which as u64 + 8, shape))];
+        for v in 0..2 {
+            k.fixed_all[v] ^= k.fixed[which][v] ^ terms[v];
+            k.fixed[which][v] = terms[v];
+        }
     }
 
-    /// A draw or dispatch `op` with `args`, which took `dt` ticks (with the
-    /// state calls before it): its keys looked up and counted, its time by
-    /// what they were.
-    pub(crate) fn drawn(&mut self, op: u64, args: &[u64], graphics: bool, compute: bool, indexed: bool, dt: u64) {
+    /// A draw or dispatch `op` with `args` (by shape: `shape_args`), which
+    /// took `dt` ticks (with the state calls before it): its keys looked up
+    /// and counted, its time by what they were; and the tables' lists' time
+    /// in it by what its tables were. An indirect call (`kind` none) is
+    /// taken as of the kind whose slots its pipeline takes.
+    pub(crate) fn drawn(&mut self, op: u64, args: &[u64], shape_args: &[u64], kind: Option<bool>, indexed: bool, dt: u64) {
         let measured = ticks();
         self.phases[Phase::Draw as usize] += dt;
+        let tables_now = NESTED.with(|n| n[1].get());
+        let tables_dt = tables_now.wrapping_sub(self.tables_seen);
+        self.tables_seen = tables_now;
         let k = self.keys();
         let ticks_all = dt + std::mem::take(&mut k.pending);
-        let head = mix(mix(mix_all(mix(9, op), args), k.pipeline), k.heaps);
-        let mut keys = [head; 3];
+        let masks = [k.pipeline_mask[0] | k.set_since[0], k.pipeline_mask[1] | k.set_since[1]];
+        let (graphics, compute) = match kind {
+            Some(compute) => (!compute, compute),
+            None => match (masks[0] != 0, masks[1] != 0) {
+                (true, false) => (true, false),
+                (false, true) => (false, true),
+                _ => (true, true),
+            },
+        };
+        let head = mix(mix(mix(9, op), k.pipeline), k.heaps);
+        let mut keys = [mix_all(head, args), mix_all(head, args), mix_all(head, shape_args)];
         for (v, key) in keys.iter_mut().enumerate() {
             if graphics {
-                *key ^= k.roots[0].all.0[v] ^ k.vertex.0[v] ^ k.fixed_all;
+                *key ^= k.roots[0].key(v, masks[0]) ^ k.vertex.0[v] ^ k.fixed_all[usize::from(v == 2)];
                 if indexed {
                     *key ^= k.index.0[v];
                 }
             }
             if compute {
-                *key ^= k.roots[1].all.0[v].rotate_left(1);
+                *key ^= k.roots[1].key(v, masks[1]).rotate_left(1);
+            }
+        }
+        // The draw's tables, by what their keys were: the tables' lists'
+        // time shared out among them.
+        let mut tables = [[0u64; 3]; 2];
+        for (kind, used) in [(0, graphics), (1, compute)] {
+            if !used {
+                continue;
+            }
+            let mut mask = masks[kind];
+            while mask != 0 {
+                let s = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                let classes = k.tables[kind][s];
+                if classes != NO_TABLE {
+                    for (v, &c) in classes.iter().enumerate() {
+                        tables[v][usize::from(c.min(2))] += 1;
+                    }
+                }
             }
         }
         k.whole_shape = mix(k.whole_shape, keys[2]);
         self.count(Domain::DrawExact, keys[0], ticks_all);
         self.count(Domain::DrawBytes, keys[1], ticks_all);
         self.count(Domain::DrawShape, keys[2], ticks_all);
+        for (domain, t) in [(Domain::TableBytes, tables[0]), (Domain::TableViews, tables[1])] {
+            let n: u64 = t.iter().sum();
+            let c = &mut self.counts[domain as usize];
+            c[3] += tables_dt;
+            if n != 0 {
+                let part = |hits: u64| (u128::from(tables_dt) * u128::from(hits) / u128::from(n)) as u64;
+                c[4] += part(t[Class::Same as usize]);
+                c[5] += part(t[Class::Prev as usize]);
+            }
+        }
         self.measure += ticks().wrapping_sub(measured);
     }
 
     /// The list was reset: its keys begin again.
     pub(crate) fn reset(&mut self) {
-        self.keys().reset();
+        let k = self.keys();
+        Self::learn(k);
+        k.reset();
     }
 
     /// The list was closed: its keys looked up and counted, with the time
     /// of all its translation.
     pub(crate) fn closed(&mut self) {
         let measured = ticks();
-        let so_far = measured.wrapping_sub(self.began);
+        let so_far = measured.wrapping_sub(self.began).wrapping_sub(self.measure);
         let k = self.keys();
+        Self::learn(k);
         let list_ticks = k.list_ticks.wrapping_add(so_far);
         let (exact, shape) = (k.whole_exact, k.whole_shape);
         // Its chunks before this one are counted; this one up to here. What
@@ -672,8 +864,9 @@ impl Drop for Meter<'_> {
     fn drop(&mut self) {
         let now = ticks();
         let total = now.wrapping_sub(self.began);
+        let net = total.wrapping_sub(self.measure);
         if let Some(k) = self.keys.as_deref_mut() {
-            k.list_ticks = k.list_ticks.wrapping_add(total);
+            k.list_ticks = k.list_ticks.wrapping_add(net);
         }
         IN_TRANSLATE.set(false);
         let nested = NESTED.with(|n| [n[0].get(), n[1].get(), n[2].get()]);
@@ -700,18 +893,23 @@ impl Drop for Meter<'_> {
     }
 }
 
+/// Records hashed of one table at most; a larger table is unkeyed.
+const TABLE_MOST: u32 = 4096;
+
+/// The hashes of a persistent table's bytes, by its index, with the count
+/// of its writes they were made at (`crate::tablefill::writes`).
+static PERSISTENT: std::sync::LazyLock<Shard<crate::host::FastMap<u32, (u64, (u64, u64))>>> =
+    std::sync::LazyLock::new(Shard::default);
+
 /// The records' bytes of the table at `handle` in the view heap `heap`
 /// (the layout of its fill, or none: a persistent table's, if it is one):
 /// a hash of all of them, and one of its shader and unordered views' alone
-/// (constant buffer views left out). None where nothing describes the
-/// table or it does not lie in the heap.
+/// (constant buffer views left out), each with its count of records. None
+/// where nothing describes the table, it does not lie whole in the heap or
+/// it has more than [`TABLE_MOST`] records. A persistent table's are made
+/// again only once it was written.
 pub(crate) fn table_bytes(heap: usize, handle: u64, layout: u64) -> Option<(u64, u64)> {
-    use crate::tablefill::{CBV, CLASS_SHIFT, Described, INDEX};
-    /// Records hashed of one table at most.
-    const MOST: u32 = 256;
-    thread_local! {
-        static ENTRIES: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
+    use crate::tablefill::Described;
     // (The decoder's corpus of a replay build is not given calls of ours.)
     if heap == 0 || handle == 0 || cfg!(feature = "replay") {
         return None;
@@ -719,28 +917,48 @@ pub(crate) fn table_bytes(heap: usize, handle: u64, layout: u64) -> Option<(u64,
     let heap = crate::descriptor::heap(heap as crate::object::This);
     heap.index(handle)?;
     let room = u32::try_from(heap.end().saturating_sub(handle) / 32).unwrap_or(u32::MAX);
-    let described =
-        if layout != 0 { Described::Transient(layout) } else { crate::tablefill::unfilled(handle) };
-    ENTRIES.with_borrow_mut(|entries| {
+    let described = if layout != 0 { Described::Transient(layout) } else { crate::tablefill::unfilled(handle) };
+    let Described::Persistent(i) = described else {
+        return hash_records(described, handle, room);
+    };
+    let writes = crate::tablefill::writes(i);
+    if let Some(&(at, hashes)) = PERSISTENT.0.lock().unwrap_or_else(|e| e.into_inner()).get(&i)
+        && at == writes
+    {
+        return Some(hashes);
+    }
+    let hashes = hash_records(described, handle, room)?;
+    PERSISTENT.0.lock().unwrap_or_else(|e| e.into_inner()).insert(i, (writes, hashes));
+    Some(hashes)
+}
+
+fn hash_records(described: crate::tablefill::Described, handle: u64, room: u32) -> Option<(u64, u64)> {
+    use crate::tablefill::{CBV, CLASS_SHIFT, INDEX};
+    thread_local! {
+        static ENTRIES: std::cell::RefCell<(Vec<u32>, Vec<u8>)> =
+            const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+    }
+    ENTRIES.with_borrow_mut(|(entries, class)| {
         entries.clear();
         let slots = crate::tablefill::entries(described, entries)?;
-        let n = slots.min(room).min(MOST);
-        let mut all = mix(11, u64::from(slots));
-        let mut views = all;
-        let mut class = [u8::MAX; MOST as usize];
+        if slots > room || slots > TABLE_MOST {
+            return None;
+        }
+        class.clear();
+        class.resize(slots as usize, u8::MAX);
         for &e in entries.iter() {
-            let i = (e & INDEX) as usize;
-            if i < n as usize {
-                class[i] = (e >> CLASS_SHIFT) as u8;
+            if let Some(c) = class.get_mut((e & INDEX) as usize) {
+                *c = (e >> CLASS_SHIFT) as u8;
             }
         }
-        for i in 0..n {
-            let record = crate::descriptor::read_record::<8>(handle + u64::from(i) * 32);
+        let mut all = mix(11, u64::from(slots));
+        let mut views = all;
+        for (i, &c) in class.iter().enumerate() {
+            let record = crate::descriptor::read_record::<8>(handle + i as u64 * 32);
             let words: [u64; 4] = std::array::from_fn(|k| u64::from(record[2 * k]) | u64::from(record[2 * k + 1]) << 32);
-            all = mix_all(mix(all, u64::from(i)), &words);
-            let c = class[i as usize];
+            all = mix_all(mix(all, i as u64), &words);
             if c != CBV as u8 {
-                views = mix_all(mix(views, u64::from(i) | u64::from(c) << 32), &words);
+                views = mix_all(mix(views, i as u64 | u64::from(c) << 32), &words);
             }
         }
         Some((all, views))
@@ -749,8 +967,8 @@ pub(crate) fn table_bytes(heap: usize, handle: u64, layout: u64) -> Option<(u64,
 
 /// With the card's time asked for, behind the frame line: per frame, the
 /// translators' time by phase, and how many draws, table binds and lists
-/// (and how much of the time of draws and lists) had keys seen in this
-/// frame already or in the two before.
+/// (and how much of the time of draws, tables' lists and lists) had keys
+/// seen in their frame already or in the two before.
 pub(crate) fn line(frames: f64) {
     if !on() || frames <= 0.0 {
         return;
@@ -770,34 +988,35 @@ pub(crate) fn line(frames: f64) {
     let ms = |t: u64| t as f64 / per_ms / frames;
     let phase = |ph: Phase| ms(p[ph as usize]);
     let share = |a: u64, b: u64| if b == 0 { 0.0 } else { 100.0 * a as f64 / b as f64 };
-    let keyed = |d: Domain, timed: bool| {
+    let keyed = |d: Domain, timed: &str| {
         let v = &c[d as usize];
         let n = v[0] as f64 / frames;
-        if timed {
-            format!(
-                "{n:.0}: {:.1} % seen in the 2 frames before, {:.1} % earlier in this frame; of their {:.2} ms, {:.1} % and {:.1} %",
-                share(v[2], v[0]),
-                share(v[1], v[0]),
-                ms(v[3]),
-                share(v[5], v[3]),
-                share(v[4], v[3]),
-            )
-        } else {
-            format!("{n:.0}: {:.1} % seen in the 2 frames before, {:.1} % earlier in this frame", share(v[2], v[0]), share(v[1], v[0]))
-        }
+        format!(
+            "{n:.0}: {:.1} % seen in the 2 frames before, {:.1} % earlier in their frame; of {timed} {:.2} ms, {:.1} % \
+             and {:.1} %",
+            share(v[2], v[0]),
+            share(v[1], v[0]),
+            ms(v[3]),
+            share(v[5], v[3]),
+            share(v[4], v[3]),
+        )
     };
     let draw = phase(Phase::Draw);
     let bind = phase(Phase::Bind);
     let inputs = phase(Phase::Inputs);
+    let (bytes, views) = (&c[Domain::TableBytes as usize], &c[Domain::TableViews as usize]);
     tracing::info!(
         "translations between frames (LARP_CARD_TIMES), per frame over {frames:.0} frames: the translators' time \
          {:.2} ms (summed over threads) in {:.0} chunks: state calls {:.2}, draws and dispatches {draw:.2} (of it \
          bind {bind:.2}, and of that the tables' lists {:.2}; vertex and index buffers and targets {inputs:.2}; the \
          rest, the driver's draw and what follows {:.2}), calls on the list (barriers, copies, clears, reset, close) \
-         {:.2}, this measurement's own {:.2}, the rest of the loop {:.2}; draws and dispatches keyed as recorded {}; \
-         keyed with tables by their bytes {}; keyed by shape (tables by their views' bytes, without constant buffer \
-         views, root view addresses, root constants' values, buffer addresses) {}; table binds by their bytes {}, by \
-         their views' bytes alone {}; title lists as recorded {}, by shape {}; key maps emptied full {}",
+         {:.2}, this measurement's own {:.2}, the rest of the loop {:.2}; a cache of the tables' lists kept across \
+         frames could save at most {:.2} core-ms a frame keyed by the tables' bytes, {:.2} keyed by their views' \
+         bytes alone (constant buffer views resolved again), and one within a frame {:.2} and {:.2} more; draws and \
+         dispatches keyed as recorded {}; keyed with tables by their bytes {}; keyed by shape (tables by their views' \
+         bytes, without constant buffer views, root view addresses, root constants' values, buffer addresses, \
+         indirect arguments' buffers, targets' resources) {}; table binds by their bytes {}, by their views' bytes \
+         alone {}, {:.1} unkeyed (keyed by handle); title lists as recorded {}, by shape {}; key maps emptied full {}",
         phase(Phase::Translate),
         chunks as f64 / frames,
         phase(Phase::State),
@@ -806,13 +1025,18 @@ pub(crate) fn line(frames: f64) {
         phase(Phase::Call),
         phase(Phase::Measure),
         (phase(Phase::Translate) - phase(Phase::State) - draw - phase(Phase::Call) - phase(Phase::Measure)).max(0.0),
-        keyed(Domain::DrawExact, true),
-        keyed(Domain::DrawBytes, true),
-        keyed(Domain::DrawShape, true),
-        keyed(Domain::TableBytes, false),
-        keyed(Domain::TableViews, false),
-        keyed(Domain::ListExact, true),
-        keyed(Domain::ListShape, true),
+        ms(bytes[5]),
+        ms(views[5]),
+        ms(bytes[4]),
+        ms(views[4]),
+        keyed(Domain::DrawExact, "their"),
+        keyed(Domain::DrawBytes, "their"),
+        keyed(Domain::DrawShape, "their"),
+        keyed(Domain::TableBytes, "the tables' lists'"),
+        keyed(Domain::TableViews, "the tables' lists'"),
+        UNKEYED.swap(0, Relaxed) as f64 / frames,
+        keyed(Domain::ListExact, "their"),
+        keyed(Domain::ListShape, "their"),
         FORGOT.swap(0, Relaxed),
     );
 }
@@ -824,17 +1048,19 @@ mod tests {
     #[test]
     fn a_key_is_new_then_same_then_from_the_frames_before_then_new() {
         let key = 0x1234_5678_9abc_def0;
-        assert!(look(Domain::DrawShape, key, 100) == Class::New);
-        assert!(look(Domain::DrawShape, key, 100) == Class::Same);
-        assert!(look(Domain::DrawShape, key, 101) == Class::Prev);
-        assert!(look(Domain::DrawShape, key, 103) == Class::Prev);
-        assert!(look(Domain::DrawShape, key, 106) == Class::New);
+        assert_eq!(look(Domain::DrawShape, key, 100), Class::New);
+        assert_eq!(look(Domain::DrawShape, key, 100), Class::Same);
+        assert_eq!(look(Domain::DrawShape, key, 101), Class::Prev);
+        // A thread behind: the same frame for it, and the newer stamp kept.
+        assert_eq!(look(Domain::DrawShape, key, 100), Class::Same);
+        assert_eq!(look(Domain::DrawShape, key, 103), Class::Prev);
+        assert_eq!(look(Domain::DrawShape, key, 106), Class::New);
         // Another domain keeps its own.
-        assert!(look(Domain::DrawExact, key, 106) == Class::New);
+        assert_eq!(look(Domain::DrawExact, key, 106), Class::New);
     }
 
     #[test]
-    fn slot_terms_replace_and_their_order_does_not_matter() {
+    fn slot_keys_replace_and_only_the_slots_asked_for_count() {
         let mut a = Roots::default();
         let mut b = Roots::default();
         a.set(1, [1, 2, 3]);
@@ -842,14 +1068,19 @@ mod tests {
         b.set(2, [4, 5, 6]);
         b.set(1, [9, 9, 9]);
         b.set(1, [1, 2, 3]);
-        assert_eq!(a.all.0, b.all.0);
+        let all = u32::MAX;
+        assert_eq!(a.key(0, all), b.key(0, all));
         a.constants(3, 0, &[1, 2]);
         a.constants(3, 2, &[3]);
         b.constants(3, 0, &[1, 2, 3]);
-        assert_eq!(a.all.0, b.all.0);
+        assert_eq!(a.key(0, all), b.key(0, all));
         b.constants(3, 1, &[7]);
-        assert_ne!(a.all.0[0], b.all.0[0]);
+        assert_ne!(a.key(0, all), b.key(0, all));
         // By shape, values are left out.
-        assert_eq!(a.all.0[2], b.all.0[2]);
+        assert_eq!(a.key(2, all), b.key(2, all));
+        // A slot left out of the mask does not count.
+        b.set(5, [7, 7, 7]);
+        assert_eq!(a.key(1, 0b110), b.key(1, 0b110));
+        assert_ne!(a.key(1, all), b.key(1, all));
     }
 }
