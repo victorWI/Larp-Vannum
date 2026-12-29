@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+use windows::Win32::System::Threading::{CreateEventW, INFINITE, ResetEvent, WaitForSingleObject};
 
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, PCWSTR, w};
@@ -14376,9 +14376,16 @@ impl Host {
         crate::copywait::wait(ahead, copies_done, card_at, |remaining| {
             // Woken by whichever fence gets there first: the copies done, or
             // the card at the submission before last.
-            if !registered {
-                // SAFETY: fences of ours, and our own event, which outlives them.
+            // One sleep only: woken early and still not there, the wait goes back on the
+            // queue, so the title's thread never sleeps past the limit and a timer tick.
+            if registered {
+                return false;
+            }
+            {
+                // SAFETY: fences of ours, and our own event, which outlives them. Reset
+                // first: a completion left from an earlier call would wake this one at once.
                 let set = unsafe {
+                    let _ = ResetEvent(event);
                     self.copy_fence.SetEventOnCompletion(value, event).is_ok()
                         && self.fences[graphics].SetEventOnCompletion(ahead, event).is_ok()
                 };
@@ -14388,8 +14395,9 @@ impl Host {
                 registered = true;
             }
             let ms = remaining.as_micros().div_ceil(1000).max(1) as u32;
-            // SAFETY: our own event. A set left from an earlier call wakes it
-            // once early, and the fences are asked again.
+            // SAFETY: our own event. A completion of an earlier call registered after the
+            // reset can still wake it early; the fences are asked again, then it is handed
+            // back.
             let woke = unsafe { WaitForSingleObject(event, ms) };
             woke != windows::Win32::Foundation::WAIT_FAILED
         });
