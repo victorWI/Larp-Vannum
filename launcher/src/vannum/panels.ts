@@ -55,7 +55,7 @@ export function renderTestPanel(): string {
         <span class="switch-track"><span class="switch-thumb"></span></span><span>${on ? 'Measuring on' : 'Measuring off'}</span>
       </button>
     </div>
-    <p class="vcard-text">Three starts of the game, each a little differently, with frame times, the card's time per program, where the game's threads wait, how busy each kind of thread keeps the processor, video memory, late textures and your PC's facts. It costs a few percent fps while on.</p>
+    <p class="vcard-text">One start of the game per round, each round a little different, with frame times, the card's time per program, where the game's threads wait, how busy each kind of thread keeps the processor, video memory, late textures and your PC's facts. It costs a few percent fps while on.</p>
     ${on ? `<p class="vcard-text"><b>Next start: round ${'ABCD'[state.measureStarts % 4]}</b> of 4${state.measureStarts >= 4 ? ' (all four done; collect the logs)' : ''}.</p>` : ''}
     <ol class="steps">${STEPS.map(([head, text], i) => `<li class="step"><span class="step-n">${i + 1}</span><div><strong>${esc(head)}</strong><p>${esc(text)}</p></div></li>`).join('')}</ol>
     <div class="vcard-actions">

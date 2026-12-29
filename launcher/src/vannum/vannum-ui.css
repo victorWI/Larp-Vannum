@@ -501,7 +501,14 @@
   height: 20px;
   border-radius: 99px;
   background: var(--border-strong);
+  box-shadow: none;
   transition: background 160ms ease;
+}
+
+/* The launcher's own switch (shell.css) draws its knob as the track's ::after; this switch has a
+   real knob, so that one would sit still behind it. */
+.switch-btn .switch-track::after {
+  content: none;
 }
 
 .switch-btn .switch-thumb {
