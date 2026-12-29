@@ -1,5 +1,10 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.19 beta**: a real async compute test, and every round checked.
+  - **0.5.17's async compute round did nothing**: the three extra recording threads Vannum gives the game switch its own async compute off, so no work reached that queue. Round D now keeps the game's five threads with async compute on; round E the five threads alone, to tell the two apart.
+  - **Frame overlap (0.5.17 round D) also did nothing**: the game waits for its own previous frame, so it never ran ahead.
+  - **Each round is checked**: the report now says from each round's own log whether its setting was at work, or had no effect.
+  - Rounds are 5 minutes of driving instead of 8.
 - **New in 0.5.18 beta**: built from your play, a processor profiler, and two card-wait tests.
   - **Built from your play** (profile-guided optimisation): the parts of Vannum your 6-minute profile run used, and that did not change since, are laid out and inlined for how they actually ran. A second profile run of this version will cover the rest.
   - **Processor profiler** in the test run: which code each busy thread is in (the game, Vannum or the graphics driver), so the next changes aim at measured costs.

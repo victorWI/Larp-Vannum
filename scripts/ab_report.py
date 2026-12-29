@@ -286,6 +286,61 @@ def rounds(paths):
     print()
 
 
+def took_effect(path):
+    """0.5.19: whether a round's own setting was really at work, from the log's own lines, so a
+    round with no difference is told apart from a round whose setting did nothing."""
+    import statistics as stats
+    forced, said, compute_ms, overlap, copy_done, uploads, copy_wait = None, [], [], [], [], [], []
+    subrender_off = queue_on = submit_ahead = False
+    for line in open(path, encoding="utf-8", errors="replace"):
+        if forced is None and "preset read" in line:
+            m = re.search(r'test_round="([A-Z])"', line)
+            forced = (m[1] if m else "?", re.findall(r'"(LARP_[A-Z_]+=[^"]*)"', line))
+        if "larp_gpu::submitahead" in line:
+            submit_ahead = True
+        if "async compute queue enabled" in line:
+            queue_on = True
+        if "recording threads:" in line and "async compute off" in line:
+            subrender_off = True
+        if (m := re.search(r"compute queue ([\d.]+) ms in (\d+) kinds", line)) and "graphics queue" in line:
+            compute_ms.append(float(m[1]))
+        if (m := re.search(r"LARP_FRAME_OVERLAP on.*?ran the frame before ([\d.]+) %", line)):
+            overlap.append(float(m[1]))
+        if (m := re.search(r"copy waits on the processor \(LARP_COPY_WAIT_ON_CPU\), per frame: ([\d.]+) copies done", line)):
+            copy_done.append(float(m[1]))
+        if (m := re.search(r"layer: uploads ahead of the lists ([\d.]+)", line)):
+            uploads.append(float(m[1]))
+        if (m := re.search(r"behind a wait for the copy queue ([\d.]+)", line)):
+            copy_wait.append(float(m[1]))
+    med = lambda v: stats.median(v) if v else 0.0
+    if not forced:
+        return
+    round_, vars_ = forced
+    for v in vars_:
+        key = v.split("=", 1)[0]
+        if key == "LARP_SUBMIT_AHEAD":
+            said.append("submissions handed to our thread: " + ("yes, its reports are in the log" if submit_ahead else "NO report of it, it did not run"))
+        elif key == "LARP_ASYNC_COMPUTE":
+            work = med(compute_ms)
+            why = " (the game's own async compute was off: the extra recording threads turn it off)" if subrender_off and work == 0 else ""
+            said.append(f"async compute: queue {'made' if queue_on else 'NOT made'}, {work:.2f} ms of the game's work on it a frame{why}"
+                        + ("" if work > 0 else " -> NO EFFECT"))
+        elif key == "LARP_FRAME_OVERLAP":
+            share = med(overlap)
+            said.append(f"frame overlap: {share:.1f} % of presents while the card still ran the frame before"
+                        + (" -> NO EFFECT, the game itself never ran ahead" if share < 5 else ""))
+        elif key == "LARP_COPY_WAIT_ON_CPU":
+            said.append(f"copy waits on the processor: {med(copy_done):.1f} queue waits taken off a frame"
+                        + (" -> NO EFFECT" if not copy_done or med(copy_done) < 0.5 else ""))
+        elif key == "LARP_PRELUDE_UPLOADS":
+            said.append(f"uploads in the frame's lists: {med(uploads):.2f} ms a frame of them on the graphics queue"
+                        + (" -> NO EFFECT" if not uploads else ""))
+        elif key == "LARP_SUBRENDER_WORKERS":
+            said.append(f"recording threads: {v.split('=', 1)[1]} asked, the extra ones {'still ON' if subrender_off else 'off'}")
+    said.append(f"the card's wait for the copy queue: {med(copy_wait):.2f} ms a frame")
+    print(f"  round {round_}: " + ("; ".join(said) if said else "as you have it"))
+
+
 def left_out():
     """Says what [`read`] left out of the log read last, and starts the count again."""
     if any(LEFT_OUT.values()):
@@ -297,6 +352,10 @@ def left_out():
 def main():
     if len(sys.argv) > 2:
         rounds(sys.argv[1:])
+        print("Did each round's setting work? (from its own log lines)")
+        for path in sys.argv[1:]:
+            took_effect(path)
+        print()
         for k in LEFT_OUT:  # counted again below, for each log
             LEFT_OUT[k] = 0
     for path in sys.argv[1:]:
