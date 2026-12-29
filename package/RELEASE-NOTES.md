@@ -1,5 +1,10 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.6.0 beta**: the best measured setup for your PC, settled.
+  - **Built from your play** (profile-guided optimisation), with the setup that measured best: the game's 8 recording threads, async compute off, frame overlap, copy waits on the processor and uploads in the frame's lists off. Five test rounds across 0.5.17 to 0.5.19 found none of the alternatives clearly faster; uploads in the frame's lists was slower.
+  - **F10 › Vannum** says what each tested switch showed.
+  - **Lighter test runs**: the repeat measurement (it answered: reusing translations across frames could save at most ~3 % of their time) is off unless asked for, so it no longer slows a measuring run. The processor profiler stays.
+  - **The test run is one start** again until a new test needs rounds.
 - **New in 0.5.19 beta**: a real async compute test, and every round checked.
   - **0.5.17's async compute round did nothing**: the three extra recording threads Vannum gives the game switch its own async compute off, so no work reached that queue. Round D now keeps the game's five threads with async compute on; round E the five threads alone, to tell the two apart.
   - **Frame overlap (0.5.17 round D) also did nothing**: the game waits for its own previous frame, so it never ran ahead.

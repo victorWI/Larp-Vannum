@@ -38,15 +38,12 @@ const FILE: &str = "vannum.ini";
 /// The starts of the game so far in a test run (the launcher removes it when the run is turned on).
 pub(crate) const ROUND_FILE: &str = "measure-round.txt";
 /// The rounds of a test run, one per start, in turn.
-const ROUNDS: [(char, &[(&str, &str)]); 5] = [
+const ROUNDS: [(char, &[(&str, &str)]); 1] = [
+    // 0.6.0: one round, as the player has it. 0.5.17 to 0.5.19 tried submit-ahead, async
+    // compute (with the title's five recording threads), frame overlap, copy waits on the
+    // processor and uploads in the frame's lists: none was clearly faster than the setup as
+    // it is, within the ±2 ms that separate two starts. A new test brings its own rounds.
     ('A', &[]),
-    ('B', &[("LARP_COPY_WAIT_ON_CPU", "1")]),
-    ('C', &[("LARP_PRELUDE_UPLOADS", "1")]),
-    // 0.5.17's round C had no effect: the three added recording threads turn the title's own
-    // async compute off (`subrender`), so its compute never reached the queue. D keeps the
-    // title's five threads and its async compute; E the five threads alone, to tell the two apart.
-    ('D', &[("LARP_SUBRENDER_WORKERS", "5"), ("LARP_ASYNC_COMPUTE", "1")]),
-    ('E', &[("LARP_SUBRENDER_WORKERS", "5")]),
 ];
 /// While this file is beside the executable, the run is a measuring run:
 /// the card's time is summed by what ran and said in the log every few
@@ -140,12 +137,9 @@ impl Preset {
     /// A measuring run: the card's time by program (`crate::cardzones` in
     /// `larp-gpu`), under the names of `shader-names.tsv`.
     fn measure(&mut self, dir: &Path) {
-        // 0.5.19: five starts of the game in a test run, each with its own log
-        // (`vannum-measure-A.log` and so on), for what can only be chosen at a start: A as the
-        // player has it, B the processor waiting for the uploads where the card is busy
-        // (`LARP_COPY_WAIT_ON_CPU`), C the uploads in the frame's own submission
-        // (`LARP_PRELUDE_UPLOADS`), D and E below. (0.5.17 tried submit-ahead, async compute and frame overlap:
-        // none was faster.) A round's choices win over the launcher's (its async compute
+        // A test run's starts are rounds ([`ROUNDS`]), each with its own log
+        // (`vannum-measure-A.log` and so on), for what can only be chosen at a start. A round's
+        // choices win over the launcher's (its async compute
         // switch sets `LARP_ASYNC_COMPUTE=0`). The launcher starts the count again when the test
         // run is turned on. (0.5.15 switched four things while the player drove; with the
         // recording raised and the title's threads on primary cores the game froze for two
@@ -406,26 +400,11 @@ mod tests {
         again.logs(&dir, true);
         assert!(!log.exists());
         assert_eq!(std::fs::read_to_string(dir.join("logs/vannum-measure-A-previous.log")).unwrap(), "first");
-        // The next starts are rounds B and C, then A again; their choices win over the launcher's.
-        let forced = |p: &Preset, key: &str| p.forced.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
-        let mut b = Preset::default();
-        b.measure(&dir);
-        assert_eq!(b.round, Some('B'));
-        assert_eq!(forced(&b, "LARP_COPY_WAIT_ON_CPU").as_deref(), Some("1"));
-        let mut c = Preset::parse("LARP_PRELUDE_UPLOADS = 0");
-        c.measure(&dir);
-        assert_eq!((c.round, forced(&c, "LARP_PRELUDE_UPLOADS").as_deref()), (Some('C'), Some("1")));
-        assert_eq!(get(&c, "LARP_PRELUDE_UPLOADS"), None);
-        let mut d = Preset::default();
-        d.measure(&dir);
-        assert_eq!((d.round, forced(&d, "LARP_ASYNC_COMPUTE").as_deref()), (Some('D'), Some("1")));
-        assert_eq!(forced(&d, "LARP_SUBRENDER_WORKERS").as_deref(), Some("5"));
-        let mut e = Preset::default();
-        e.measure(&dir);
-        assert_eq!((e.round, forced(&e, "LARP_ASYNC_COMPUTE")), (Some('E'), None));
+        // With one round every start is round A.
         let mut a = Preset::default();
         a.measure(&dir);
         assert_eq!(a.round, Some('A'));
+        assert!(a.forced.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

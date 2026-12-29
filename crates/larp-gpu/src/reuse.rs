@@ -163,7 +163,11 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 /// Whether this run measures (the card's time asked for).
 #[inline(always)]
 pub(crate) fn on() -> bool {
-    crate::cardzones::times()
+    // 0.6.0: asked for only (`LARP_REUSE_METER=1`). Its answer is in (0.5.19: a cache across
+    // frames could save at most ~3 % of the translators' time), and it cost a measuring run
+    // about a third more translator time, which clouds the other tests.
+    static WANTED: OnceLock<bool> = OnceLock::new();
+    crate::cardzones::times() && *WANTED.get_or_init(|| std::env::var("LARP_REUSE_METER").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// A moment to measure ticks against: an instant and the ticks then.

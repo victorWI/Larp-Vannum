@@ -37,11 +37,10 @@ export function renderBackupFolder(): string {
 }
 
 const STEPS: [string, string][] = [
-  ['Back up and get ready', 'Press “Back up saves now” on Play. Start the game once without the test run, save downtown and play two minutes, so a new version has built its programs before any round. Every round starts from that save.'],
-  ['Change nothing during the rounds', 'Leave the launcher and F10 settings as they are until all rounds are done. A launcher setting changes the whole round. If you change one in the game (its menu or F10), the 30 seconds after it are left out of the results.'],
-  ['Turn on the test run', 'Use the switch here. The game starts five times, rounds A to E, each a little differently. Nothing changes while you play.'],
-  ['Round A: start the game and drive the loop', 'Start from this launcher, load that save, wait 30 seconds after the world appears, then drive around busy streets for about 5 minutes. Open the map and the phone once each, then close the game.'],
-  ['Rounds B to E: the same again', 'Start the game again, load the same save and do the same drive, map and phone: round B. Then the same for rounds C, D and E. Tell me how each round felt, and if anything looked wrong (glitches, flicker, crashes).'],
+  ['Back up and get ready', 'Press “Back up saves now” on Play. Start the game once without the test run, save downtown and play two minutes, so a new version has built its programs first. The run starts from that save.'],
+  ['Change nothing while measuring', 'Leave the launcher and F10 settings as they are until the run is done. A launcher setting changes the whole run. If you change one in the game (its menu or F10), the 30 seconds after it are left out of the results.'],
+  ['Turn on the test run', 'Use the switch here. Nothing changes while you play; the next start measures.'],
+  ['Start the game and drive the loop', 'Start from this launcher, load that save, wait 30 seconds after the world appears, then drive around busy streets for about 5 minutes. Open the map and the phone once each, then close the game.'],
   ['Collect the logs', 'Close the game, then press the button below. It makes vannum-logs.zip on your desktop, without your Windows user name. Send it in the chat.'],
 ]
 
@@ -54,8 +53,8 @@ export function renderTestPanel(): string {
         <span class="switch-track"><span class="switch-thumb"></span></span><span>${on ? 'Measuring on' : 'Measuring off'}</span>
       </button>
     </div>
-    <p class="vcard-text">One start of the game per round, each round a little different, with frame times, the card's time per program, where the game's threads wait, how busy each kind of thread keeps the processor, video memory, late textures and your PC's facts. It costs a few percent fps while on.</p>
-    ${on ? `<p class="vcard-text"><b>Next start: round ${'ABCDE'[state.measureStarts % 5]}</b> of 5${state.measureStarts >= 5 ? ' (all five done; collect the logs)' : ''}.</p>` : ''}
+    <p class="vcard-text">One start of the game, with frame times, the card's time per program, where the game's threads wait, how busy each kind of thread keeps the processor, video memory, late textures and your PC's facts. It costs a few percent fps while on.</p>
+    ${on ? `<p class="vcard-text">${state.measureStarts >= 1 ? '<b>Measured.</b> Collect the logs.' : '<b>The next start measures.</b>'}</p>` : ''}
     <ol class="steps">${STEPS.map(([head, text], i) => `<li class="step"><span class="step-n">${i + 1}</span><div><strong>${esc(head)}</strong><p>${esc(text)}</p></div></li>`).join('')}</ol>
     <div class="vcard-actions">
       <button type="button" class="btn primary" data-vannum="collect-logs"${state.logsBusy ? ' disabled' : ''}>${state.logsBusy ? 'Collecting…' : 'Collect logs'}</button>

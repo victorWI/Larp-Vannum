@@ -156,7 +156,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         key: "LARP_FRAME_OVERLAP",
         label: "Processor and card at once",
-        about: "Lets the game send the next frame while the card still draws the last one. Real frames, about one frame more delay.",
+        about: "Lets the game send the next frame while the card still draws the last one. Tested: the game never ran ahead.",
         choices: ON_OFF,
         unset: "0",
         live: false,
@@ -165,7 +165,7 @@ pub const SWITCHES: &[Switch] = &[
         // As `crate::copywait::SWITCH`.
         key: "LARP_COPY_WAIT_ON_CPU",
         label: "Copy waits on the processor",
-        about: "While the card is busy, the processor waits for uploads so the card doesn't. A test: compare fps.",
+        about: "While the card is busy, the processor waits for uploads so the card doesn't. Tested: no clear gain.",
         choices: ON_OFF,
         unset: "0",
         live: false,
@@ -175,7 +175,7 @@ pub const SWITCHES: &[Switch] = &[
         // submission's own call instead of on the copy queue the submission then waits for.
         key: "LARP_PRELUDE_UPLOADS",
         label: "Uploads in the frame's lists",
-        about: "Small updates go with the frame's own work, not on a second queue the card waits for. Same picture. Test it.",
+        about: "Small updates go with the frame's own work, not on a second queue the card waits for. Tested: slower.",
         choices: ON_OFF,
         unset: "0",
         live: false,
