@@ -80,19 +80,24 @@ jobs:
             Start-Sleep -Seconds 15
           }
           $names = @(if ($release) { $release.assets.name | Where-Object { $_ -like '*.profraw' } })
-          if (-not $names) {
-            Write-Host 'No pgo-data release or no .profraw in it: built without a profile.'
+          # Counts kept in the repository (pgo/), beside or instead of the release's.
+          $kept = @(Get-ChildItem -Path pgo -Filter '*.profraw' -File -ErrorAction SilentlyContinue)
+          if (-not $names -and -not $kept) {
+            Write-Host 'No play counts in pgo/ or the pgo-data release: built without a profile.'
             exit 0
           }
           $dir = Join-Path $env:RUNNER_TEMP 'pgo'
-          for ($try = 1; $try -le 3; $try++) {
-            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
-            New-Item -ItemType Directory -Path $dir | Out-Null
-            gh release download pgo-data --pattern '*.profraw' --dir $dir
-            if ($LASTEXITCODE -eq 0) { break }
-            if ($try -eq 3) { throw 'Could not download the play counts.' }
-            Start-Sleep -Seconds 15
+          Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          if ($names) {
+            for ($try = 1; $try -le 3; $try++) {
+              gh release download pgo-data --pattern '*.profraw' --dir $dir --clobber
+              if ($LASTEXITCODE -eq 0) { break }
+              if ($try -eq 3) { throw 'Could not download the play counts.' }
+              Start-Sleep -Seconds 15
+            }
           }
+          $kept | Copy-Item -Destination $dir -Force
           rustc --version
           rustup component add llvm-tools
           if ($LASTEXITCODE -ne 0) { throw 'Could not add llvm-tools.' }

@@ -22,7 +22,11 @@ toolchain that builds (`rust-toolchain.toml`): a raw profile cannot be read by a
    ten minutes as usual (the F9 panel says "profile build"; it is slow), close the game, collect
    logs, install the normal release again. The zip holds `profile-<date>-vodka-<n>_0.profraw`.
 
-3. **Hand the counts to CI.** Once, make the release that holds them:
+3. **Hand the counts to CI.** Either commit them to `pgo/` in the repository, named
+   `<fingerprint>-<file>.profraw` (the simplest; a few MB each), or put them in the `pgo-data`
+   release as below. The build uses both.
+
+   For the release, make it once:
 
    ```sh
    gh release create pgo-data --repo victorWI/Larp-Vannum --prerelease --latest=false \
