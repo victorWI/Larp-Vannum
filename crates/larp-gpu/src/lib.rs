@@ -125,6 +125,7 @@ pub mod rootsize;
 mod renderopt;
 mod rt;
 mod rtspread;
+mod reuse;
 pub mod abtest;
 pub mod tuning;
 pub mod vannum;

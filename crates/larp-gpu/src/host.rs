@@ -22314,6 +22314,7 @@ impl Meter {
         crate::shadow::object_direct_line(frames);
         copy_line(frames);
         crate::draw::srv_line(frames);
+        crate::reuse::line(frames);
         crate::cpuuse::line();
         presents_ahead_line();
         crate::shadow::back_line(frames);

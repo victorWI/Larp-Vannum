@@ -7839,6 +7839,12 @@ impl State {
         }
     }
 
+    /// The view heap bound (0: none), for the keys of a measuring run
+    /// (`crate::reuse`).
+    pub(crate) fn view_heap(&self) -> usize {
+        self.heaps[0]
+    }
+
     pub(crate) fn set_heaps(&mut self, heaps: &[This]) {
         self.heaps = [0; 2];
         for &h in heaps {
@@ -8543,12 +8549,14 @@ impl State {
         if let Some(rects) = self.quad_scissors(hidden) {
             crate::draw::scissors(list, rects);
         }
+        let timed = crate::reuse::timed(crate::reuse::Phase::Inputs);
         if !self.input_buffers(list, p.slots, indexed) {
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(path, PrepFailure::Geometry);
             return false;
         }
         self.targets_used(list);
+        drop(timed);
         #[cfg(feature = "diagnostics")]
         {
             use std::hash::{Hash, Hasher};
@@ -8755,6 +8763,7 @@ impl State {
     /// or root SRV could not be made.
     pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) -> bool {
         let _zone = larp_tracy::zone_fine!("draw: bind (pipeline, roots, tables)");
+        let _timed = crate::reuse::timed(crate::reuse::Phase::Bind);
         // Only adjacent indirect binds can extend the preceding clamp.
         // An indirect call takes the candidate out before binding.
         self.clamp_run = None;
@@ -8994,6 +9003,7 @@ impl State {
                     use crate::tablefill::{N, add};
                     add(if compute { N::ListStagesCompute } else { N::ListStagesGraphics }, 1);
                 }
+                let _timed = crate::reuse::timed(crate::reuse::Phase::Tables);
                 self.table_lists(list, t, plan, compute, list_ctx, &mut inputs)
             } else {
                 #[cfg(feature = "diagnostics")]
