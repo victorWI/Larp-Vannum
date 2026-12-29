@@ -268,6 +268,12 @@ pub(crate) struct Host {
     tiles_waited: std::sync::atomic::AtomicU64,
     /// Waited on under the submission lock, for `fences[GRAPHICS]`.
     event: HANDLE,
+    /// `LARP_COPY_WAIT_ON_CPU` ([`Host::copies_on_processor`], under the
+    /// submission lock): its own event, set by the copy queue's fence or the
+    /// graphics queue's, and the graphics queue's fence before the last two
+    /// submissions to it.
+    copy_wait_event: HANDLE,
+    copy_ahead: crate::copywait::Ahead,
     /// The sizes of render target and depth-stencil descriptors, for the slots
     /// of the threads' own view heaps ([`TargetViews`]).
     rtv_size: u32,
@@ -4538,6 +4544,7 @@ fn create(
         let copy_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let tiles_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let event = CreateEventW(None, false, false, None)?;
+        let copy_wait_event = CreateEventW(None, false, false, None)?;
         let rtv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         let dsv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
         if let Some(programs) = larp_shader::emit::kills_go_on_elsewhere() {
@@ -4577,6 +4584,8 @@ fn create(
             tiles_sent: std::sync::atomic::AtomicU64::new(0),
             tiles_waited: std::sync::atomic::AtomicU64::new(0),
             event,
+            copy_wait_event,
+            copy_ahead: crate::copywait::Ahead::new(),
             rtv_size,
             dsv_size,
             messages,
@@ -14325,23 +14334,58 @@ impl Host {
     /// finds the fence there and puts no wait on the queue; otherwise it puts
     /// the wait, as without the switch. Nothing is ordered here: that is
     /// [`Host::behind_copies`]'s alone. Under the submission lock.
+    ///
+    /// Not where the copy queue itself was told to wait for the graphics
+    /// queue at or past that point, or for tile mappings not made yet
+    /// ([`Host::copies_behind_uploads`], the heap scatter's wait,
+    /// [`Host::copies_behind_tiles`]): its copies cannot be done before the
+    /// card gets that far.
     fn copies_on_processor(&self) {
         if !crate::copywait::on() || crate::queues::uploads_in_line() {
             return;
         }
         let graphics = crate::queues::GRAPHICS;
-        let ahead = crate::copywait::AHEAD.note(self.signalled[graphics].load(Ordering::Acquire));
+        let ahead = self.copy_ahead.note(self.signalled[graphics].load(Ordering::Acquire));
         self.signal_copies();
         let value = self.copy_sent.load(Ordering::Acquire);
         if value <= self.copy_waited.lock().unwrap_or_else(|e| e.into_inner())[graphics] {
             return;
         }
-        // SAFETY (both): plain queries of live fences of ours.
+        // SAFETY (all): plain queries of live fences of ours.
         let copies_done = || unsafe { self.copy_fence.GetCompletedValue() } >= value;
         if copies_done() {
             return;
         }
-        crate::copywait::wait(ahead, copies_done, || unsafe { self.fences[graphics].GetCompletedValue() });
+        let card_at = || unsafe { self.fences[graphics].GetCompletedValue() };
+        let scatter = HEAP_SCATTER.get().and_then(Option::as_ref).map_or(0, |s| s.waited.load(Ordering::Relaxed));
+        let marks = PRELUDE_UPLOADS.waited.load(Ordering::Relaxed).max(scatter);
+        let tiles = self.tiles_waited.load(Ordering::Relaxed);
+        let tiles_pending = tiles != 0 && unsafe { self.tiles_fence.GetCompletedValue() } < tiles;
+        if crate::copywait::copy_queue_behind_card(marks, card_at(), ahead, tiles_pending) {
+            return;
+        }
+        let event = self.copy_wait_event;
+        let mut registered = false;
+        crate::copywait::wait(ahead, copies_done, card_at, |remaining| {
+            // Woken by whichever fence gets there first: the copies done, or
+            // the card at the submission before last.
+            if !registered {
+                // SAFETY: fences of ours, and our own event, which outlives them.
+                let set = unsafe {
+                    self.copy_fence.SetEventOnCompletion(value, event).is_ok()
+                        && self.fences[graphics].SetEventOnCompletion(ahead, event).is_ok()
+                };
+                if !set {
+                    return false;
+                }
+                registered = true;
+            }
+            let ms = remaining.as_micros().div_ceil(1000).max(1) as u32;
+            // SAFETY: our own event. A set left from an earlier call wakes it
+            // once early, and the fences are asked again.
+            let woke = unsafe { WaitForSingleObject(event, ms) };
+            woke != windows::Win32::Foundation::WAIT_FAILED
+        });
     }
 
     /// Ahead of submission `number`'s lists and of everything else of it:

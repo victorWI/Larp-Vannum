@@ -165,7 +165,7 @@ pub const SWITCHES: &[Switch] = &[
         // As `crate::copywait::SWITCH`.
         key: "LARP_COPY_WAIT_ON_CPU",
         label: "Copy waits on the processor",
-        about: "While the card has work queued, the processor waits for each upload instead of the card, so the card stops less between lists. A test: compare the fps.",
+        about: "While the card is busy, the processor waits for uploads so the card doesn't. A test: compare fps.",
         choices: ON_OFF,
         unset: "0",
         live: false,
