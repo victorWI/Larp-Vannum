@@ -162,6 +162,69 @@ pub(crate) fn frame() {
     }
 }
 
+/// What some of the layer's own zones moved ([`volume`]): the work behind
+/// the card time of each, so that a run tells what a stretch of it is made
+/// of (many small copies or a few large ones) and an A/B run shows what a
+/// change took away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Volume {
+    /// Fills of "layer: preludes", the preludes in lists of their own.
+    PreludeFills,
+    /// Fills appended to the title list before them ("layer: submission maintenance").
+    FoldedFills,
+    /// "layer: depth textures and their twins": copies of depth textures into their twins,
+    PairsIn,
+    /// of twins into their depth textures,
+    PairsOut,
+    /// and depth planes drawn from their twins.
+    PairPlanes,
+    /// "layer: copies back behind the lists": textures' copies into their readback buffers,
+    BackTextures,
+    /// and readback objects' ranges.
+    BackObjects,
+    /// "layer: the present's copy": planes laid over the picture,
+    PresentPlanes,
+    /// and the panel drawn over it.
+    PresentPanel,
+}
+
+const VOLUMES: usize = Volume::PresentPanel as usize + 1;
+
+/// By [`Volume`]: how many, and their bytes, since the last report.
+static VOLUME: [[AtomicU64; 2]; VOLUMES] = [const { [const { AtomicU64::new(0) }; 2] }; VOLUMES];
+
+/// With the sums on ([`times`]): `count` more of `what`, of `bytes` in all
+/// (0 where they are not counted).
+#[inline]
+pub(crate) fn volume(what: Volume, count: u64, bytes: u64) {
+    if times() {
+        VOLUME[what as usize][0].fetch_add(count, Ordering::Relaxed);
+        VOLUME[what as usize][1].fetch_add(bytes, Ordering::Relaxed);
+    }
+}
+
+/// The report's line of [`VOLUME`], per frame over `frames`, and the counts
+/// begun again.
+fn volume_line(frames: f64) -> String {
+    let take = |what: Volume| {
+        let [count, bytes] = &VOLUME[what as usize];
+        (count.swap(0, Ordering::Relaxed) as f64 / frames, bytes.swap(0, Ordering::Relaxed) as f64 / frames / 1e6)
+    };
+    let fills = take(Volume::PreludeFills);
+    let folded = take(Volume::FoldedFills);
+    let pairs = [take(Volume::PairsIn), take(Volume::PairsOut), take(Volume::PairPlanes)];
+    let back = [take(Volume::BackTextures), take(Volume::BackObjects)];
+    let present = [take(Volume::PresentPlanes), take(Volume::PresentPanel)];
+    format!(
+        "preludes {:.1} fills ({:.3} MB), and {:.1} fills ({:.3} MB) appended to the title's lists; depth textures and \
+         their twins {:.1} copies into twins, {:.1} into depth textures, {:.1} depth planes drawn; copies back behind the \
+         lists {:.1} textures ({:.3} MB) and {:.1} readback objects ({:.3} MB); the present's copy {:.2} planes laid over \
+         the picture, the panel drawn {:.2} times",
+        fills.0, fills.1, folded.0, folded.1, pairs[0].0, pairs[1].0, pairs[2].0, back[0].0, back[0].1, back[1].0,
+        back[1].1, present[0].0, present[1].0,
+    )
+}
+
 thread_local! {
     /// What the title is recording on this thread ([`title_records`]).
     static SCOPE: Cell<Option<&'static str>> = const { Cell::new(None) };
@@ -995,6 +1058,10 @@ pub(crate) fn report() {
         last_stage.len(),
         draws.join("; ")
     );
+    tracing::info!(
+        "the layer's own work in its zones (LARP_CARD_TIMES), per frame over {frames:.0} frames: {}",
+        volume_line(frames)
+    );
     crate::framewaits::report(frames);
     crate::overlap::report(frames);
     crate::tablefill::report(frames);
@@ -1095,5 +1162,20 @@ mod tests {
             assert_eq!(text, expected);
             assert_eq!(text.as_ptr(), buffer);
         }
+    }
+
+    #[test]
+    fn the_volume_line_is_per_frame_and_begins_again() {
+        use super::{VOLUME, Volume, volume_line};
+        use std::sync::atomic::Ordering::Relaxed;
+        VOLUME[Volume::PreludeFills as usize][0].store(40, Relaxed);
+        VOLUME[Volume::PreludeFills as usize][1].store(3_000_000, Relaxed);
+        VOLUME[Volume::PairsOut as usize][0].store(6, Relaxed);
+        VOLUME[Volume::PresentPanel as usize][0].store(1, Relaxed);
+        let line = volume_line(2.0);
+        assert!(line.starts_with("preludes 20.0 fills (1.500 MB), and 0.0 fills"), "{line}");
+        assert!(line.contains("0.0 copies into twins, 3.0 into depth textures"), "{line}");
+        assert!(line.ends_with("the panel drawn 0.50 times"), "{line}");
+        assert!(volume_line(1.0).starts_with("preludes 0.0 fills (0.000 MB)"));
     }
 }

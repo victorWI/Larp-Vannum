@@ -508,6 +508,7 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList, work: &[(Arc<Kept>, Arc<H
 
 /// The copies of `work` were recorded behind a submission sent in `frame`.
 pub(super) fn sent(work: &[(Arc<Kept>, Arc<HostTexture>)], frame: u64) {
+    crate::cardzones::volume(crate::cardzones::Volume::BackTextures, work.len() as u64, work.iter().map(|(k, _)| k.size).sum());
     for (k, _) in work {
         add(COPIES_BY + k.case as usize, 1);
         add(COPY_BYTES_BY + k.case as usize, k.size);
