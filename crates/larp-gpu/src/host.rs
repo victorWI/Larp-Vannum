@@ -2056,6 +2056,8 @@ pub(crate) fn copy_line(frames: f64) {
     let n = |v: u64| v as f64 / frames;
     let mb = |v: u64| v as f64 / 1e6 / frames;
     let shown = crate::cardzones::times();
+    // `LARP_COPY_WAIT_ON_CPU`: the waits the processor took off the queues.
+    crate::copywait::report(frames, shown);
     macro_rules! say {
         ($($line:tt)*) => {
             if shown { tracing::info!($($line)*) } else { tracing::debug!($($line)*) }
@@ -14316,6 +14318,32 @@ impl Host {
         crate::cardzones::behind(queue, crate::cardzones::WAIT_COPY);
     }
 
+    /// `LARP_COPY_WAIT_ON_CPU` ([`crate::copywait`]): right before a
+    /// submission's lists go to the graphics queue, where the card still has
+    /// the two submissions before it to run, the processor waits a short
+    /// while for the copies sent so far. Done in time, [`Host::behind_copies`]
+    /// finds the fence there and puts no wait on the queue; otherwise it puts
+    /// the wait, as without the switch. Nothing is ordered here: that is
+    /// [`Host::behind_copies`]'s alone. Under the submission lock.
+    fn copies_on_processor(&self) {
+        if !crate::copywait::on() || crate::queues::uploads_in_line() {
+            return;
+        }
+        let graphics = crate::queues::GRAPHICS;
+        let ahead = crate::copywait::AHEAD.note(self.signalled[graphics].load(Ordering::Acquire));
+        self.signal_copies();
+        let value = self.copy_sent.load(Ordering::Acquire);
+        if value <= self.copy_waited.lock().unwrap_or_else(|e| e.into_inner())[graphics] {
+            return;
+        }
+        // SAFETY (both): plain queries of live fences of ours.
+        let copies_done = || unsafe { self.copy_fence.GetCompletedValue() } >= value;
+        if copies_done() {
+            return;
+        }
+        crate::copywait::wait(ahead, copies_done, || unsafe { self.fences[graphics].GetCompletedValue() });
+    }
+
     /// Ahead of submission `number`'s lists and of everything else of it:
     /// the pieces' bytes waiting to go up (`crate::pieces`), on the copy
     /// queue, as the title's pager puts its page mappings on a copy queue of
@@ -17565,6 +17593,9 @@ impl Host {
         };
         if late {
             crate::submitzones::to(crate::submitzones::Place::Execute);
+            if queue == crate::queues::GRAPHICS {
+                self.copies_on_processor();
+            }
             let mut split_prelude = false;
             let signalled = crate::submitzones::host(|| {
                 // The compute queue's lists and the relay's fetch go to the

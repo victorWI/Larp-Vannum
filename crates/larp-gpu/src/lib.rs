@@ -104,6 +104,7 @@ mod loopreport;
 pub mod object;
 mod outputrate;
 mod overlap;
+mod copywait;
 pub mod overlay;
 mod perf_flags;
 pub mod pipeline;
