@@ -38,11 +38,10 @@ const FILE: &str = "vannum.ini";
 /// The starts of the game so far in a test run (the launcher removes it when the run is turned on).
 pub(crate) const ROUND_FILE: &str = "measure-round.txt";
 /// The rounds of a test run, one per start, in turn.
-const ROUNDS: [(char, &[(&str, &str)]); 4] = [
+const ROUNDS: [(char, &[(&str, &str)]); 3] = [
     ('A', &[]),
-    ('B', &[("LARP_SUBMIT_AHEAD", "1")]),
-    ('C', &[("LARP_ASYNC_COMPUTE", "1")]),
-    ('D', &[("LARP_FRAME_OVERLAP", "1")]),
+    ('B', &[("LARP_COPY_WAIT_ON_CPU", "1")]),
+    ('C', &[("LARP_PRELUDE_UPLOADS", "1")]),
 ];
 /// While this file is beside the executable, the run is a measuring run:
 /// the card's time is summed by what ran and said in the log every few
@@ -136,11 +135,12 @@ impl Preset {
     /// A measuring run: the card's time by program (`crate::cardzones` in
     /// `larp-gpu`), under the names of `shader-names.tsv`.
     fn measure(&mut self, dir: &Path) {
-        // 0.5.17: four starts of the game in a test run, each with its own log
+        // 0.5.18: three starts of the game in a test run, each with its own log
         // (`vannum-measure-A.log` and so on), for what can only be chosen at a start: A as the
-        // player has it, B the title's submissions handed to a thread of ours
-        // (`LARP_SUBMIT_AHEAD`), C the title's compute work on a compute queue of its own
-        // (`LARP_ASYNC_COMPUTE`), D frame overlap (`LARP_FRAME_OVERLAP`). A round's choices win over the launcher's (its async compute
+        // player has it, B the processor waiting for the uploads where the card is busy
+        // (`LARP_COPY_WAIT_ON_CPU`), C the uploads in the frame's own submission
+        // (`LARP_PRELUDE_UPLOADS`). (0.5.17 tried submit-ahead, async compute and frame overlap:
+        // none was faster.) A round's choices win over the launcher's (its async compute
         // switch sets `LARP_ASYNC_COMPUTE=0`). The launcher starts the count again when the test
         // run is turned on. (0.5.15 switched four things while the player drove; with the
         // recording raised and the title's threads on primary cores the game froze for two
@@ -401,19 +401,16 @@ mod tests {
         again.logs(&dir, true);
         assert!(!log.exists());
         assert_eq!(std::fs::read_to_string(dir.join("logs/vannum-measure-A-previous.log")).unwrap(), "first");
-        // The next starts are rounds B, C and D, then A again; their choices win over the launcher's.
+        // The next starts are rounds B and C, then A again; their choices win over the launcher's.
         let forced = |p: &Preset, key: &str| p.forced.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
         let mut b = Preset::default();
         b.measure(&dir);
         assert_eq!(b.round, Some('B'));
-        assert_eq!(forced(&b, "LARP_SUBMIT_AHEAD").as_deref(), Some("1"));
-        let mut c = Preset::parse("LARP_ASYNC_COMPUTE = 0");
+        assert_eq!(forced(&b, "LARP_COPY_WAIT_ON_CPU").as_deref(), Some("1"));
+        let mut c = Preset::parse("LARP_PRELUDE_UPLOADS = 0");
         c.measure(&dir);
-        assert_eq!((c.round, forced(&c, "LARP_ASYNC_COMPUTE").as_deref()), (Some('C'), Some("1")));
-        assert_eq!(get(&c, "LARP_ASYNC_COMPUTE"), None);
-        let mut d = Preset::default();
-        d.measure(&dir);
-        assert_eq!((d.round, forced(&d, "LARP_FRAME_OVERLAP").as_deref()), (Some('D'), Some("1")));
+        assert_eq!((c.round, forced(&c, "LARP_PRELUDE_UPLOADS").as_deref()), (Some('C'), Some("1")));
+        assert_eq!(get(&c, "LARP_PRELUDE_UPLOADS"), None);
         let mut a = Preset::default();
         a.measure(&dir);
         assert_eq!(a.round, Some('A'));

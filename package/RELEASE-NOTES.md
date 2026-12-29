@@ -1,5 +1,11 @@
 Download **Vannum-Setup.exe** and run it. It also updates an older Vannum and keeps your saves and settings. The zip is the same program without an installer.
 
+- **New in 0.5.18 beta**: built from your play, a processor profiler, and two card-wait tests.
+  - **Built from your play** (profile-guided optimisation): the parts of Vannum your 6-minute profile run used, and that did not change since, are laid out and inlined for how they actually ran. A second profile run of this version will cover the rest.
+  - **Processor profiler** in the test run: which code each busy thread is in (the game, Vannum or the graphics driver), so the next changes aim at measured costs.
+  - **Two tests** for the 2 ms a frame the card stands waiting for uploads on a second queue: round B lets the processor wait for them instead, round C sends them with the frame's own work. Both in F10 › Vannum, off until the test says which helps.
+  - **Translation repeats measured**: how much of each frame's drawing is the same as the frame before, to decide whether reusing it is worth building.
+  - **Logs page**: the test switch's knob no longer stays behind.
 - **New in 0.5.17 beta**: three bigger changes to try, and tests that leave out slow stretches.
   - **Frame overlap** (F10 › Vannum, off for now): the game may start a frame while the card still shows the last two instead of one, so the processor and the card wait for each other less. Round D of the test tries it.
   - **Program test** (F10 › Vannum › Program test, in a test run): tries other ways of compiling the card's heaviest programs and keeps one only if the whole frame is clearly faster. The picture stays the same. Picks are saved for your card and can be turned off with "Tested programs".
